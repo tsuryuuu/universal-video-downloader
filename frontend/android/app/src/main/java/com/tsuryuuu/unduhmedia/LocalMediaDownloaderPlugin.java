@@ -24,9 +24,13 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-import io.github.junkfood02.youtubedl_android.FFmpeg;
-import io.github.junkfood02.youtubedl_android.YoutubeDL;
-import io.github.junkfood02.youtubedl_android.YoutubeDLRequest;
+import com.yausername.ffmpeg.FFmpeg;
+import com.yausername.youtubedl_android.YoutubeDL;
+import com.yausername.youtubedl_android.YoutubeDLRequest;
+import com.yausername.youtubedl_android.YoutubeDLResponse;
+
+import kotlin.Unit;
+import kotlin.jvm.functions.Function3;
 
 /**
  * Plugin Capacitor yang menanamkan engine yt-dlp + ffmpeg (youtubedl-android)
@@ -35,7 +39,7 @@ import io.github.junkfood02.youtubedl_android.YoutubeDLRequest;
 @CapacitorPlugin(name = "LocalMediaDownloader")
 public class LocalMediaDownloaderPlugin extends Plugin {
 
-    private static final int[][] VIDEO_TIERS = {
+    private static final Object[][] VIDEO_TIERS = {
         {2160, "2160p (4K)"},
         {1440, "1440p (2K)"},
         {1080, "1080p (Full HD)"},
@@ -84,7 +88,11 @@ public class LocalMediaDownloaderPlugin extends Plugin {
         executor.execute(() -> {
             try {
                 ensureEngineInitialized();
-                Map<String, Object> info = YoutubeDL.getInstance().getInfo(cleanUrl);
+                YoutubeDLRequest infoRequest = new YoutubeDLRequest(cleanUrl);
+                infoRequest.addOption("--dump-single-json");
+                infoRequest.addOption("--no-playlist");
+                YoutubeDLResponse infoResponse = YoutubeDL.getInstance().execute(infoRequest);
+                Map<String, Object> info = jsonToMap(new JSONObject(infoResponse.getOut()));
                 JSONObject payload = buildInfoPayload(info, cleanUrl);
                 call.resolve(JSObject.fromJSONObject(payload));
             } catch (Exception e) {
@@ -128,14 +136,15 @@ public class LocalMediaDownloaderPlugin extends Plugin {
                 }
 
                 String processId = "unduhmedia-" + System.currentTimeMillis();
-                YoutubeDL.getInstance().execute(request, processId, new YoutubeDL.Callback() {
+                YoutubeDL.getInstance().execute(request, processId, new Function3<Float, Long, String, Unit>() {
                     @Override
-                    public void onProgress(float progress, long etaInSeconds) {
+                    public Unit invoke(Float progress, Long etaInSeconds, String id) {
                         JSObject data = new JSObject();
                         data.put("progress", progress);
                         data.put("eta", etaInSeconds);
                         data.put("formatId", formatId);
                         notifyListeners("downloadProgress", data);
+                        return Unit.INSTANCE;
                     }
                 });
 
@@ -338,7 +347,7 @@ public class LocalMediaDownloaderPlugin extends Plugin {
     }
 
     private static JSONArray buildFormatOptions(List<Map<String, Object>> rawFormats, Double duration) throws Exception {
-        Double bestAudioSize = null;
+        Long bestAudioSize = null;
         Map<String, Object> bestAudio = selectBestAudioFormat(rawFormats);
         if (bestAudio != null) {
             bestAudioSize = estimateFilesize(bestAudio, duration);
@@ -378,7 +387,7 @@ public class LocalMediaDownloaderPlugin extends Plugin {
             if (existing == null || compareScore(score, (double[]) existing.get("score")) > 0) {
                 Long size = estimateFilesize(fmt, duration);
                 if (!hasAudio && size != null && bestAudioSize != null) {
-                    size += bestAudioSize;
+                    size += (bestAudioSize != null ? bestAudioSize : 0L);
                 }
                 Map<String, Object> entry = new java.util.HashMap<>();
                 entry.put("fmt", fmt);
@@ -394,9 +403,9 @@ public class LocalMediaDownloaderPlugin extends Plugin {
         }
 
         JSONArray options = new JSONArray();
-        for (int[] tierDef : VIDEO_TIERS) {
-            int tier = tierDef[0];
-            String label = tierDef[1];
+        for (Object[] tierDef : VIDEO_TIERS) {
+            int tier = (Integer) tierDef[0];
+            String label = (String) tierDef[1];
             Map<String, Object> entry = bestByTier.get(tier);
             if (entry == null) continue;
 
@@ -490,9 +499,9 @@ public class LocalMediaDownloaderPlugin extends Plugin {
 
     private static int videoTierForDimensions(Integer width, int height) {
         int reference = (width != null && width > 0 && height > width) ? width : height;
-        for (int[] tierDef : VIDEO_TIERS) {
-            if (reference >= tierDef[0] - 40) {
-                return tierDef[0];
+        for (Object[] tierDef : VIDEO_TIERS) {
+            if (reference >= (Integer) tierDef[0] - 40) {
+                return (Integer) tierDef[0];
             }
         }
         return -1;
@@ -538,7 +547,41 @@ public class LocalMediaDownloaderPlugin extends Plugin {
         return null;
     }
 
-    private static String asString(Object value) {
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> jsonToMap(JSONObject json) throws Exception {
+        Map<String, Object> map = new java.util.HashMap<>();
+        Iterator<String> keys = json.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            Object value = json.get(key);
+            if (value instanceof JSONObject) {
+                value = jsonToMap((JSONObject) value);
+            } else if (value instanceof JSONArray) {
+                value = jsonArrayToList((JSONArray) value);
+            } else if (value == JSONObject.NULL) {
+                value = null;
+            }
+            map.put(key, value);
+        }
+        return map;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Object> jsonArrayToList(JSONArray array) throws Exception {
+        List<Object> list = new ArrayList<>();
+        for (int i = 0; i < array.length(); i++) {
+            Object value = array.get(i);
+            if (value instanceof JSONObject) {
+                value = jsonToMap((JSONObject) value);
+            } else if (value instanceof JSONArray) {
+                value = jsonArrayToList((JSONArray) value);
+            } else if (value == JSONObject.NULL) {
+                value = null;
+            }
+            list.add(value);
+        }
+        return list;
+    }
         if (value instanceof String) {
             String s = (String) value;
             return s.isEmpty() ? null : s;
