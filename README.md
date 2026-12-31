@@ -178,6 +178,44 @@ Setelah terpasang, aplikasi berjalan layar penuh seperti aplikasi native dan tet
 
 ---
 
+## Aplikasi Android Native (APK) dengan Capacitor
+
+Frontend React Vite dapat dibungkus menjadi APK Android native menggunakan **Capacitor** dan terhubung ke backend FastAPI cloud (Hugging Face Spaces / Render) atau server lokal.
+
+### Fitur APK
+
+- Tombol **Pengaturan Server** (ikon server di header) untuk memasukkan/mengganti URL backend cloud, mis. `https://nama-space.hf.space`. URL disimpan di `localStorage` perangkat; default-nya mengikuti `VITE_API_BASE_URL` atau path relatif `/api` saat dibuka di web.
+- Saat berjalan sebagai aplikasi Android (`Capacitor.isNativePlatform()`), file MP4/MP3 diunduh langsung ke penyimpanan HP (folder **Dokumen**; bila gagal, disimpan ke cache aplikasi lalu dibuka dialog bagikan/simpan).
+- Backend sudah mengizinkan origin bawaan WebView Capacitor: `http://localhost`, `https://localhost`, dan `capacitor://localhost`.
+
+### Ambil File `.apk` dari GitHub Actions (Tanpa Android Studio)
+
+Workflow `.github/workflows/build-apk.yml` otomatis membangun APK di cloud setiap kali ada `push` ke branch `main` (bisa juga dipicu manual):
+
+1. Buka repositori di GitHub → tab **Actions**.
+2. Pilih workflow **Build Android APK**.
+3. Untuk build manual: klik **Run workflow** → pilih branch `main` → **Run workflow**.
+4. Tunggu hingga job selesai (ikon centang hijau).
+5. Pada halaman run tersebut, scroll ke bagian **Artifacts** → unduh **`unduhmedia-debug-apk`** (berisi `app-debug.apk`).
+6. Pindahkan/unduh file `.apk` ke HP, lalu instal (izinkan **Instal aplikasi tidak dikenal** bila diminta).
+7. Buka aplikasi **UnduhMedia**, ketuk ikon **Server** di pojok kanan atas, masukkan URL backend cloud Anda, lalu simpan.
+
+### Build APK Lokal (Opsional)
+
+Membutuhkan JDK 17 dan Android SDK (mis. via `sudo pacman -S jdk17-openjdk android-sdk` di Arch Linux):
+
+```bash
+cd frontend
+npm install
+npm run build
+npx cap sync android
+cd android
+./gradlew assembleDebug
+# Hasil: app/build/outputs/apk/debug/app-debug.apk
+```
+
+---
+
 ## Deploy dengan Docker
 
 ```bash

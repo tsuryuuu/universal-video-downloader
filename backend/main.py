@@ -34,10 +34,24 @@ logging.basicConfig(
 logger = logging.getLogger("unduhmedia.api")
 
 
+_CAPACITOR_ANDROID_ORIGINS = (
+    "http://localhost",
+    "https://localhost",
+    "capacitor://localhost",
+)
+
+
 def _parse_cors_origins() -> list[str]:
     raw = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
     origins = [origin.strip() for origin in raw.split(",") if origin.strip()]
-    return origins or ["http://localhost:5173"]
+    if not origins:
+        origins = ["http://localhost:5173"]
+    # Origin bawaan WebView Capacitor Android selalu diizinkan agar APK dapat
+    # terhubung ke backend cloud tanpa bergantung pada isi CORS_ORIGINS.
+    for origin in _CAPACITOR_ANDROID_ORIGINS:
+        if origin not in origins:
+            origins.append(origin)
+    return origins
 
 
 def _parse_cors_origin_regex() -> str | None:

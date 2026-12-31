@@ -283,6 +283,25 @@ class TestApiEndpoints:
     @pytest.mark.parametrize(
         "origin",
         [
+            "http://localhost",
+            "https://localhost",
+            "capacitor://localhost",
+        ],
+    )
+    def test_cors_preflight_allows_capacitor_android_origins(self, origin: str) -> None:
+        res = client.options(
+            "/api/info",
+            headers={
+                "Origin": origin,
+                "Access-Control-Request-Method": "POST",
+            },
+        )
+        assert res.status_code == 200
+        assert res.headers.get("access-control-allow-origin") == origin
+
+    @pytest.mark.parametrize(
+        "origin",
+        [
             "http://192.168.1.50:5173",
             "http://10.0.0.7:3000",
             "http://172.16.5.9:8000",

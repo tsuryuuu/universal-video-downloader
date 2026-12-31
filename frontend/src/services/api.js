@@ -1,7 +1,66 @@
-const RAW_API_BASE = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+import { Capacitor } from '@capacitor/core';
+import { Directory, Filesystem } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
+
+const SERVER_URL_STORAGE_KEY = 'unduhmedia-server-url';
+const ENV_API_BASE = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+
+export function normalizeServerUrl(value) {
+  const trimmed = (value || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('/')) return trimmed.replace(/\/+$/, '') || '/';
+  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  return withScheme.replace(/\/+$/, '');
+}
+
+function readStoredServerUrl() {
+  try {
+    const stored = localStorage.getItem(SERVER_URL_STORAGE_KEY);
+    if (stored !== null) return normalizeServerUrl(stored);
+  } catch {
+    // Abaikan jika storage dibatasi
+  }
+  return ENV_API_BASE;
+}
+
+let currentApiBase = readStoredServerUrl();
+
+export function getApiBaseUrl() {
+  return currentApiBase;
+}
+
+export function setApiBaseUrl(value) {
+  const normalized = normalizeServerUrl(value);
+  currentApiBase = normalized;
+  try {
+    if (normalized && normalized !== ENV_API_BASE) {
+      localStorage.setItem(SERVER_URL_STORAGE_KEY, normalized);
+    } else {
+      localStorage.removeItem(SERVER_URL_STORAGE_KEY);
+    }
+  } catch {
+    // Abaikan jika storage dibatasi
+  }
+  return normalized;
+}
+
+export function getDefaultApiBaseUrl() {
+  return ENV_API_BASE;
+}
+
+export function isNativeApp() {
+  return Capacitor.isNativePlatform();
+}
 
 function apiUrl(path) {
-  return `${RAW_API_BASE}${path}`;
+  return `${currentApiBase}${path}`;
+}
+
+function networkErrorHint() {
+  if (isNativeApp() && !currentApiBase) {
+    return 'Buka pengaturan server di pojok kanan atas lalu masukkan URL backend cloud Anda (contoh: https://nama-space.hf.space).';
+  }
+  return 'Pastikan server FastAPI dapat diakses, URL server benar, dan konfigurasi CORS mengizinkan alamat ini.';
 }
 
 async function parseErrorResponse(response) {
@@ -75,8 +134,7 @@ export async function fetchMediaInfo(url, signal) {
       throw err;
     }
     const networkError = new Error('Tidak dapat terhubung ke server backend.');
-    networkError.hint =
-      'Pastikan server FastAPI sudah berjalan di port 8000 dan konfigurasi CORS mengizinkan alamat ini.';
+    networkError.hint = networkErrorHint();
     networkError.code = 'NETWORK_ERROR';
     throw networkError;
   }
@@ -131,15 +189,84 @@ function triggerAnchorDownload(href, filename) {
   document.body.removeChild(link);
 }
 
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Gagal membaca data media.'));
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const commaIndex = result.indexOf(',');
+      resolve(commaIndex >= 0 ? result.slice(commaIndex + 1) : result);
+    };
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function saveBlobToDevice(blob, filename) {
+  const base64 = await blobToBase64(blob);
+  try {
+    await Filesystem.writeFile({
+      path: filename,
+      data: base64,
+      directory: Directory.Documents,
+      recursive: true,
+    });
+    return { location: 'Dokumen' };
+  } catch {
+    const cached = await Filesystem.writeFile({
+      path: filename,
+      data: base64,
+      directory: Directory.Cache,
+      recursive: true,
+    });
+    await Share.share({
+      title: filename,
+      files: [cached.uri],
+      dialogTitle: 'Simpan atau bagikan file',
+    });
+    return { location: 'Aplikasi' };
+  }
+}
+
+async function triggerNativeDownload(downloadEndpoint, fallbackName) {
+  let response;
+  try {
+    response = await fetch(downloadEndpoint, { method: 'GET' });
+  } catch {
+    const networkError = new Error('Koneksi ke server unduhan terputus.');
+    networkError.hint = networkErrorHint();
+    networkError.code = 'NETWORK_ERROR';
+    throw networkError;
+  }
+
+  if (!response.ok) {
+    const parsed = await parseErrorResponse(response);
+    const apiError = new Error(parsed.message);
+    apiError.hint = parsed.hint;
+    apiError.code = parsed.code;
+    throw apiError;
+  }
+
+  const filename = resolveFilenameFromHeaders(response.headers, fallbackName);
+  const blob = await response.blob();
+  const { location } = await saveBlobToDevice(blob, filename);
+  return { filename, size: blob.size, location };
+}
+
 /**
  * Memicu unduhan langsung dari streaming endpoint backend.
- * Utama: validasi via HEAD lalu anchor langsung agar browser mengalirkan
+ * Di APK Android (Capacitor) file disimpan ke penyimpanan perangkat.
+ * Di web: validasi via HEAD lalu anchor langsung agar browser mengalirkan
  * file tanpa mem-buffer seluruh video di RAM (penting untuk perangkat mobile).
  * Fallback: bila HEAD gagal/tidak tersedia (network error, 4xx, 5xx), lanjut ke
  * GET penuh + blob — status sukses/gagal ditentukan dari respons GET, bukan HEAD.
  */
 export async function triggerStreamDownload(url, formatId, fallbackName = 'media.mp4') {
   const downloadEndpoint = buildDownloadUrl(url, formatId);
+
+  if (isNativeApp()) {
+    return triggerNativeDownload(downloadEndpoint, fallbackName);
+  }
 
   let headResponse = null;
   try {
@@ -159,7 +286,8 @@ export async function triggerStreamDownload(url, formatId, fallbackName = 'media
     response = await fetch(downloadEndpoint, { method: 'GET' });
   } catch {
     const networkError = new Error('Koneksi ke server unduhan terputus.');
-    networkError.hint = 'Periksa koneksi internet dan pastikan server backend tetap aktif.';
+    networkError.hint = networkErrorHint();
+    networkError.code = 'NETWORK_ERROR';
     throw networkError;
   }
 

@@ -248,7 +248,14 @@ export default function PreviewCard({
             <div className="mt-3.5 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-800 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-200">
               <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
               <span className="min-w-0 truncate">
-                Unduhan dimulai: <strong>{downloadSuccess}</strong>
+                {typeof downloadSuccess === 'object' && downloadSuccess.location
+                  ? `Tersimpan di ${downloadSuccess.location}: `
+                  : 'Unduhan dimulai: '}
+                <strong>
+                  {typeof downloadSuccess === 'object'
+                    ? downloadSuccess.filename
+                    : downloadSuccess}
+                </strong>
               </span>
             </div>
           )}

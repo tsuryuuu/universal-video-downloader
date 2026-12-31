@@ -6,9 +6,13 @@ import LoadingSkeleton from './components/LoadingSkeleton.jsx';
 import ErrorBanner from './components/ErrorBanner.jsx';
 import PreviewCard from './components/PreviewCard.jsx';
 import HistoryList from './components/HistoryList.jsx';
+import ServerSettingsModal from './components/ServerSettingsModal.jsx';
 import {
   checkBackendHealth,
   fetchMediaInfo,
+  getApiBaseUrl,
+  isNativeApp,
+  setApiBaseUrl,
   triggerStreamDownload,
 } from './services/api.js';
 import { detectPlatform, validateUrlClient } from './utils/platform.js';
@@ -40,6 +44,10 @@ export default function App() {
   const [downloadSuccess, setDownloadSuccess] = useState(null);
   const [backendStatus, setBackendStatus] = useState(null);
   const [history, setHistory] = useState(loadHistory);
+  const [serverUrl, setServerUrl] = useState(getApiBaseUrl);
+  const [serverSettingsOpen, setServerSettingsOpen] = useState(
+    () => isNativeApp() && !getApiBaseUrl()
+  );
 
   const infoAbortRef = useRef(null);
 
@@ -47,6 +55,7 @@ export default function App() {
 
   useEffect(() => {
     const controller = new AbortController();
+    setBackendStatus(null);
     checkBackendHealth(controller.signal)
       .then((status) => setBackendStatus(status))
       .catch((err) => {
@@ -54,7 +63,7 @@ export default function App() {
         setBackendStatus({ status: 'offline' });
       });
     return () => controller.abort();
-  }, []);
+  }, [serverUrl]);
 
   useEffect(() => {
     return () => {
@@ -177,7 +186,7 @@ export default function App() {
         fmt.format_id,
         fallbackName
       );
-      setDownloadSuccess(result.filename);
+      setDownloadSuccess(result);
     } catch (err) {
       setError({
         message: err?.message || 'Gagal mengunduh file media.',
@@ -186,6 +195,15 @@ export default function App() {
     } finally {
       setDownloadingFormatId(null);
     }
+  };
+
+  const handleSaveServerUrl = (nextUrl) => {
+    const normalized = setApiBaseUrl(nextUrl);
+    setServerUrl(normalized);
+    setServerSettingsOpen(false);
+    setMediaInfo(null);
+    setError(null);
+    setDownloadSuccess(null);
   };
 
   const handleSelectHistory = (historyUrl) => {
@@ -208,6 +226,8 @@ export default function App() {
         theme={theme}
         onToggleTheme={handleToggleTheme}
         backendStatus={backendStatus}
+        serverUrl={serverUrl}
+        onOpenServerSettings={() => setServerSettingsOpen(true)}
       />
 
       <main className="mx-auto w-full max-w-4xl flex-1 px-4 pb-[calc(4rem+env(safe-area-inset-bottom))] pt-8 sm:px-6 sm:pt-12">
@@ -217,7 +237,7 @@ export default function App() {
           </h1>
           <p className="mt-3 text-sm leading-relaxed text-slate-600 sm:text-base dark:text-slate-400">
             Tempel tautan dari YouTube, Instagram Reels, Facebook, TikTok, atau X (Twitter),
-            pilih kualitas MP4 atau MP3, lalu unduh langsung dari server lokal Anda.
+            pilih kualitas MP4 atau MP3, lalu unduh langsung dari server pilihan Anda.
           </p>
         </div>
 
@@ -325,6 +345,13 @@ export default function App() {
           </p>
         </div>
       </footer>
+
+      <ServerSettingsModal
+        open={serverSettingsOpen}
+        serverUrl={serverUrl}
+        onSave={handleSaveServerUrl}
+        onClose={() => setServerSettingsOpen(false)}
+      />
     </div>
   );
 }
