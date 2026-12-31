@@ -21,6 +21,7 @@ import {
 export default function PreviewCard({
   media,
   downloadingFormatId,
+  downloadProgress,
   downloadSuccess,
   onDownload,
 }) {
@@ -184,6 +185,10 @@ export default function PreviewCard({
               const isDownloading = downloadingFormatId === fmt.format_id;
               const isUnavailable = fmt.available === false;
               const isOtherDownloading = Boolean(downloadingFormatId) && !isDownloading;
+              const activeProgress =
+                isDownloading && typeof downloadProgress === 'number'
+                  ? Math.min(100, Math.max(2, Math.round(downloadProgress)))
+                  : null;
 
               return (
                 <div
@@ -230,7 +235,9 @@ export default function PreviewCard({
                     {isDownloading ? (
                       <>
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        <span>Mengunduh...</span>
+                        <span>
+                          {activeProgress !== null ? `Mengunduh ${activeProgress}%` : 'Mengunduh...'}
+                        </span>
                       </>
                     ) : (
                       <>
@@ -239,6 +246,23 @@ export default function PreviewCard({
                       </>
                     )}
                   </button>
+
+                  {isDownloading && activeProgress !== null && (
+                    <div className="w-full">
+                      <div
+                        role="progressbar"
+                        aria-valuenow={activeProgress}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800"
+                      >
+                        <div
+                          className="h-full rounded-full bg-blue-600 transition-all duration-300 dark:bg-blue-500"
+                          style={{ width: `${activeProgress}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}

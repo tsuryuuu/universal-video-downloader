@@ -8,9 +8,11 @@ import PreviewCard from './components/PreviewCard.jsx';
 import HistoryList from './components/HistoryList.jsx';
 import ServerSettingsModal from './components/ServerSettingsModal.jsx';
 import {
+  addDownloadProgressListener,
   checkBackendHealth,
   fetchMediaInfo,
   getApiBaseUrl,
+  isLocalEngineActive,
   isNativeApp,
   setApiBaseUrl,
   triggerStreamDownload,
@@ -41,19 +43,23 @@ export default function App() {
   const [pasteNotice, setPasteNotice] = useState(null);
   const [mediaInfo, setMediaInfo] = useState(null);
   const [downloadingFormatId, setDownloadingFormatId] = useState(null);
+  const [downloadProgress, setDownloadProgress] = useState(null);
   const [downloadSuccess, setDownloadSuccess] = useState(null);
   const [backendStatus, setBackendStatus] = useState(null);
   const [history, setHistory] = useState(loadHistory);
   const [serverUrl, setServerUrl] = useState(getApiBaseUrl);
-  const [serverSettingsOpen, setServerSettingsOpen] = useState(
-    () => isNativeApp() && !getApiBaseUrl()
-  );
+  const [serverSettingsOpen, setServerSettingsOpen] = useState(false);
 
   const infoAbortRef = useRef(null);
+  const localEngine = isLocalEngineActive();
 
   const detectedPlatform = useMemo(() => detectPlatform(url), [url]);
 
   useEffect(() => {
+    if (localEngine) {
+      setBackendStatus(null);
+      return undefined;
+    }
     const controller = new AbortController();
     setBackendStatus(null);
     checkBackendHealth(controller.signal)
@@ -63,7 +69,27 @@ export default function App() {
         setBackendStatus({ status: 'offline' });
       });
     return () => controller.abort();
-  }, [serverUrl]);
+  }, [serverUrl, localEngine]);
+
+  useEffect(() => {
+    let unsubscribe = () => {};
+    let cancelled = false;
+    addDownloadProgressListener((data) => {
+      if (typeof data?.progress === 'number') {
+        setDownloadProgress(data.progress);
+      }
+    }).then((remove) => {
+      if (cancelled) {
+        remove();
+      } else {
+        unsubscribe = remove;
+      }
+    });
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -171,6 +197,7 @@ export default function App() {
   const handleDownload = async (fmt) => {
     if (!mediaInfo?.webpage_url) return;
     setDownloadingFormatId(fmt.format_id);
+    setDownloadProgress(0);
     setError(null);
     setDownloadSuccess(null);
 
@@ -194,6 +221,7 @@ export default function App() {
       });
     } finally {
       setDownloadingFormatId(null);
+      setDownloadProgress(null);
     }
   };
 
@@ -227,6 +255,7 @@ export default function App() {
         onToggleTheme={handleToggleTheme}
         backendStatus={backendStatus}
         serverUrl={serverUrl}
+        localEngine={localEngine}
         onOpenServerSettings={() => setServerSettingsOpen(true)}
       />
 
@@ -237,7 +266,10 @@ export default function App() {
           </h1>
           <p className="mt-3 text-sm leading-relaxed text-slate-600 sm:text-base dark:text-slate-400">
             Tempel tautan dari YouTube, Instagram Reels, Facebook, TikTok, atau X (Twitter),
-            pilih kualitas MP4 atau MP3, lalu unduh langsung dari server pilihan Anda.
+            pilih kualitas MP4 atau MP3, lalu unduh langsung ke perangkat Anda —
+            {localEngine
+              ? ' tanpa server, engine berjalan sepenuhnya di dalam aplikasi.'
+              : ' langsung dari server pilihan Anda.'}
           </p>
         </div>
 
@@ -276,6 +308,7 @@ export default function App() {
             <PreviewCard
               media={mediaInfo}
               downloadingFormatId={downloadingFormatId}
+              downloadProgress={downloadProgress}
               downloadSuccess={downloadSuccess}
               onDownload={handleDownload}
             />

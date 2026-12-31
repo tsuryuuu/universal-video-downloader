@@ -1,6 +1,8 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
+
+const LocalMediaDownloader = registerPlugin('LocalMediaDownloader');
 
 const SERVER_URL_STORAGE_KEY = 'unduhmedia-server-url';
 const ENV_API_BASE = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
@@ -50,6 +52,39 @@ export function getDefaultApiBaseUrl() {
 
 export function isNativeApp() {
   return Capacitor.isNativePlatform();
+}
+
+/**
+ * Engine lokal (youtubedl-android tertanam di APK) aktif ketika berjalan di
+ * Android native dan pengguna tidak mengatur Server URL opsional.
+ */
+export function isLocalEngineActive() {
+  return isNativeApp() && !currentApiBase;
+}
+
+/**
+ * Berlangganan event progres unduhan dari engine lokal (plugin Android).
+ * Mengembalikan fungsi untuk berhenti berlangganan.
+ */
+export async function addDownloadProgressListener(callback) {
+  if (!isNativeApp()) {
+    return () => {};
+  }
+  try {
+    const handle = await LocalMediaDownloader.addListener('downloadProgress', (data) => {
+      callback(data);
+    });
+    return typeof handle?.remove === 'function' ? handle.remove.bind(handle) : () => {};
+  } catch {
+    return () => {};
+  }
+}
+
+function localEngineError(err, fallbackMessage) {
+  const error = new Error(err?.message || fallbackMessage);
+  error.hint = err?.hint || 'Periksa koneksi internet dan pastikan tautan bersifat publik, lalu coba lagi.';
+  error.code = 'LOCAL_ENGINE_ERROR';
+  return error;
 }
 
 function apiUrl(path) {
@@ -118,6 +153,15 @@ export async function checkBackendHealth(signal) {
 }
 
 export async function fetchMediaInfo(url, signal) {
+  if (isLocalEngineActive()) {
+    try {
+      const result = await LocalMediaDownloader.getVideoInfo({ url });
+      return result?.info ?? result;
+    } catch (err) {
+      throw localEngineError(err, 'Engine lokal gagal mengambil informasi video.');
+    }
+  }
+
   let response;
   try {
     response = await fetch(apiUrl('/api/info'), {
@@ -261,7 +305,26 @@ async function triggerNativeDownload(downloadEndpoint, fallbackName) {
  * Fallback: bila HEAD gagal/tidak tersedia (network error, 4xx, 5xx), lanjut ke
  * GET penuh + blob — status sukses/gagal ditentukan dari respons GET, bukan HEAD.
  */
-export async function triggerStreamDownload(url, formatId, fallbackName = 'media.mp4') {
+export async function triggerStreamDownload(url, formatId, fallbackName = 'media.mp4', onProgress = null) {
+  if (isLocalEngineActive()) {
+    try {
+      const audioOnly = /^mp3-/i.test(formatId || '');
+      const result = await LocalMediaDownloader.downloadMedia({
+        url,
+        formatId: formatId || 'best',
+        audioOnly,
+        filename: fallbackName,
+      });
+      return {
+        filename: result?.filename || fallbackName,
+        size: typeof result?.size === 'number' ? result.size : null,
+        location: 'Download/UnduhMedia',
+      };
+    } catch (err) {
+      throw localEngineError(err, 'Engine lokal gagal mengunduh file media.');
+    }
+  }
+
   const downloadEndpoint = buildDownloadUrl(url, formatId);
 
   if (isNativeApp()) {

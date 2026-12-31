@@ -43,10 +43,6 @@ export default function ServerSettingsModal({
       setValidationError('URL harus diawali http:// atau https://.');
       return;
     }
-    if (native && !normalized) {
-      setValidationError('URL server wajib diisi pada aplikasi Android.');
-      return;
-    }
     onSave(normalized);
   };
 
@@ -80,7 +76,7 @@ export default function ServerSettingsModal({
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 {native
-                  ? 'Masukkan URL backend cloud FastAPI Anda.'
+                  ? 'Opsional: engine lokal sudah aktif. Isi URL untuk memakai backend server.'
                   : 'Opsional: arahkan ke backend FastAPI lain.'}
               </p>
             </div>

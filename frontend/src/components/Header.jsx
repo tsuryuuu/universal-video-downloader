@@ -1,6 +1,13 @@
 import { Download, Moon, Server, Sun } from 'lucide-react';
 
-export default function Header({ theme, onToggleTheme, backendStatus, serverUrl, onOpenServerSettings }) {
+export default function Header({
+  theme,
+  onToggleTheme,
+  backendStatus,
+  serverUrl,
+  localEngine,
+  onOpenServerSettings,
+}) {
   const isReady = backendStatus?.status === 'ok';
   const isDegraded = backendStatus?.status === 'degraded';
   const isOffline = backendStatus?.status === 'offline';
@@ -27,7 +34,16 @@ export default function Header({ theme, onToggleTheme, backendStatus, serverUrl,
         </a>
 
         <div className="flex shrink-0 items-center gap-2">
-          {backendStatus && (
+          {localEngine && (
+            <div
+              className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-300"
+              title="Engine yt-dlp & ffmpeg tertanam di dalam aplikasi — unduhan berjalan langsung di perangkat tanpa server"
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              <span>Engine Lokal Aktif (Tanpa Server)</span>
+            </div>
+          )}
+          {!localEngine && backendStatus && (
             <div
               className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium sm:inline-flex ${
                 isReady
