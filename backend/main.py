@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -17,6 +18,7 @@ from pydantic import BaseModel, Field
 
 from media_service import (
     MediaServiceError,
+    cleanup_stale_temp_files,
     extract_media_info,
     get_system_status,
     prepare_download_stream,
@@ -51,10 +53,19 @@ def _parse_cors_origin_regex() -> str | None:
     )
 
 
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    removed = cleanup_stale_temp_files()
+    if removed:
+        logger.info("Membersihkan %d direktori sementara unduhan yang tertinggal.", removed)
+    yield
+
+
 app = FastAPI(
     title="UnduhMedia API",
     description="API ekstraksi metadata dan streaming media sosial berbasis yt-dlp dan ffmpeg.",
     version="1.0.0",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -158,6 +169,43 @@ async def download_media(
         prepared.stream,
         media_type=prepared.content_type,
         headers=headers,
+    )
+
+
+# Catch-all untuk /api/* yang tidak cocok dengan endpoint manapun. Wajib
+# didaftarkan SEBELUM mount StaticFiles "/" agar path /api/* yang salah ketik
+# atau salah method tidak pernah jatuh ke fallback SPA (index.html), melainkan
+# selalu dijawab dengan HTTP error JSON yang konsisten.
+_API_ENDPOINT_METHODS: dict[str, str] = {
+    "health": "GET, HEAD",
+    "info": "POST",
+    "download": "GET, HEAD",
+}
+
+
+@app.api_route(
+    "/api/{full_path:path}",
+    methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
+    include_in_schema=False,
+)
+async def api_fallback(full_path: str) -> JSONResponse:
+    allow = _API_ENDPOINT_METHODS.get(full_path)
+    if allow is not None:
+        # Path dikenal tapi method tidak cocok (mis. POST /api/download):
+        # kembalikan 405 JSON dengan header Allow, bukan menyerahkan ke
+        # fallback SPA.
+        response = _error_response(
+            405,
+            f"Metode HTTP tidak didukung untuk endpoint '/api/{full_path}'.",
+            "METHOD_NOT_ALLOWED",
+        )
+        response.headers["Allow"] = allow
+        return response
+    return _error_response(
+        404,
+        f"Endpoint API '/api/{full_path}' tidak ditemukan.",
+        "NOT_FOUND",
+        hint="Gunakan /api/health, POST /api/info, atau GET /api/download.",
     )
 
 

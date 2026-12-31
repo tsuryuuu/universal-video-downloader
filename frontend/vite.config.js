@@ -44,6 +44,11 @@ export default defineConfig({
       },
       workbox: {
         navigateFallback: 'index.html',
+        // Jangan pernah bajak request navigasi ke /api/* (termasuk /api/download):
+        // tanpa denylist ini Service Worker mengembalikan index.html alih-alih
+        // meneruskan request ke backend, sehingga file .mp4 yang terunduh berisi
+        // dokumen HTML (~2 KB) dan tidak bisa diputar.
+        navigateFallbackDenylist: [/^\/api\//],
         runtimeCaching: [
           {
             urlPattern: ({ url }) => url.pathname.startsWith('/api/'),

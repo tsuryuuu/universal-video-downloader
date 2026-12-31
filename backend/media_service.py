@@ -10,6 +10,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, AsyncIterator, Optional
@@ -28,6 +29,10 @@ CHUNK_SIZE = 64 * 1024  # 64 KB per chunk untuk streaming hemat RAM
 DEFAULT_INFO_TIMEOUT = int(os.getenv("YTDLP_INFO_TIMEOUT", "45"))
 DEFAULT_DOWNLOAD_TIMEOUT = int(os.getenv("YTDLP_DOWNLOAD_TIMEOUT", "1800"))
 STDERR_MAX_BYTES = 16 * 1024
+FFMPEG_THREADS = max(1, int(os.getenv("FFMPEG_THREADS", "2")))
+TEMP_DIR_PREFIX = "unduhmedia_"
+STALE_TEMP_MAX_AGE = int(os.getenv("TEMP_CLEANUP_MAX_AGE", "3600"))
+PARTIAL_FILE_PATTERNS = ("*.part", "*.ytdl", "*.temp.*")
 
 STANDARD_VIDEO_TIERS: tuple[tuple[int, str], ...] = (
     (2160, "2160p (4K)"),
@@ -107,6 +112,53 @@ def _cookies_args() -> list[str]:
     if cookies_file and Path(cookies_file).is_file():
         return ["--cookies", cookies_file]
     return []
+
+
+def _ffmpeg_thread_args() -> list[str]:
+    """Membatasi jumlah thread CPU ffmpeg agar sistem lokal tidak freeze."""
+    return ["-threads", str(FFMPEG_THREADS)]
+
+
+def cleanup_partial_files(directory: Path) -> int:
+    """Menghapus file sisa unduhan tidak lengkap (.part/.ytdl/.temp.*) di direktori."""
+    removed = 0
+    if not directory.is_dir():
+        return removed
+    for pattern in PARTIAL_FILE_PATTERNS:
+        for path in directory.glob(pattern):
+            try:
+                if path.is_file():
+                    path.unlink()
+                    removed += 1
+            except OSError:
+                continue
+    return removed
+
+
+def cleanup_stale_temp_files(max_age_seconds: int = STALE_TEMP_MAX_AGE) -> int:
+    """Membersihkan direktori sementara unduhan yang tertinggal (mis. akibat force restart)."""
+    temp_root = Path(tempfile.gettempdir())
+    removed = 0
+    now = time.time()
+    try:
+        entries = list(temp_root.glob(f"{TEMP_DIR_PREFIX}*"))
+    except OSError:
+        return removed
+    for entry in entries:
+        try:
+            if not entry.is_dir():
+                continue
+            newest = max(
+                (p.stat().st_mtime for p in entry.rglob("*")),
+                default=entry.stat().st_mtime,
+            )
+            if now - newest < max_age_seconds:
+                continue
+            shutil.rmtree(entry, ignore_errors=True)
+            removed += 1
+        except OSError:
+            continue
+    return removed
 
 
 async def _read_command_version(cmd: list[str]) -> Optional[str]:
@@ -750,11 +802,15 @@ async def _stream_mp3_pipe(
         "-hide_banner",
         "-loglevel",
         "error",
+        "-nostdin",
+        *_ffmpeg_thread_args(),
         "-i",
         "pipe:0",
         "-vn",
         "-c:a",
         "libmp3lame",
+        "-compression_level",
+        "2",
         "-b:a",
         f"{bitrate}k",
         "-ar",
@@ -932,8 +988,17 @@ async def _stream_merged_mp4(
     Menggabungkan stream video HD + audio menjadi MP4 faststart (kompatibel lintas perangkat),
     lalu mengalirkannya dan otomatis menghapus direktori sementara segera setelah respons selesai.
     """
-    temp_dir = tempfile.TemporaryDirectory(prefix="unduhmedia_")
+    temp_dir = tempfile.TemporaryDirectory(prefix=TEMP_DIR_PREFIX)
     output_template = str(Path(temp_dir.name) / "media.%(ext)s")
+    cleanup_done = False
+
+    def _cleanup() -> None:
+        nonlocal cleanup_done
+        if cleanup_done:
+            return
+        cleanup_done = True
+        cleanup_partial_files(Path(temp_dir.name))
+        temp_dir.cleanup()
 
     cmd = [
         *ytdlp_cmd,
@@ -949,7 +1014,7 @@ async def _stream_merged_mp4(
         "--merge-output-format",
         "mp4",
         "--postprocessor-args",
-        "Merger:-movflags +faststart",
+        f"Merger:{' '.join(_ffmpeg_thread_args())} -movflags +faststart",
         "-f",
         selector,
         "-o",
@@ -971,29 +1036,32 @@ async def _stream_merged_mp4(
         )
     except asyncio.TimeoutError as exc:
         await _terminate_process(proc)
-        temp_dir.cleanup()
+        _cleanup()
         raise MediaServiceError(
             "Waktu penggabungan video dan audio habis.",
             status_code=504,
             code="TIMEOUT",
         ) from exc
     except OSError as exc:
-        temp_dir.cleanup()
+        _cleanup()
         raise MediaServiceError(
             "Gagal menjalankan proses penggabungan media.",
             status_code=500,
             code="EXEC_ERROR",
         ) from exc
+    except BaseException:
+        _cleanup()
+        raise
 
     if proc.returncode != 0:
         err_text = (stderr or b"").decode("utf-8", errors="ignore")
-        temp_dir.cleanup()
+        _cleanup()
         logger.warning("yt-dlp merge failed (%s): %s", validated.platform, err_text[:500])
         raise _classify_ytdlp_error(err_text, validated.platform_label)
 
     files = sorted(Path(temp_dir.name).glob("media.*"))
     if not files:
-        temp_dir.cleanup()
+        _cleanup()
         raise MediaServiceError(
             "File hasil penggabungan media tidak ditemukan.",
             status_code=502,
@@ -1004,16 +1072,18 @@ async def _stream_merged_mp4(
     file_size = target_file.stat().st_size
 
     async def body_stream() -> AsyncIterator[bytes]:
+        fh = None
         try:
-            with target_file.open("rb") as fh:
-                while True:
-                    chunk = fh.read(CHUNK_SIZE)
-                    if not chunk:
-                        break
-                    yield chunk
-                    await asyncio.sleep(0)
+            fh = await asyncio.to_thread(target_file.open, "rb")
+            while True:
+                chunk = await asyncio.to_thread(fh.read, CHUNK_SIZE)
+                if not chunk:
+                    break
+                yield chunk
         finally:
-            temp_dir.cleanup()
+            if fh is not None:
+                await asyncio.to_thread(fh.close)
+            _cleanup()
 
     return PreparedDownload(
         stream=body_stream(),

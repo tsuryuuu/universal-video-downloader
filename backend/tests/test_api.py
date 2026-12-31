@@ -19,6 +19,9 @@ from media_service import (  # noqa: E402
     PreparedDownload,
     _build_format_options,
     _classify_ytdlp_error,
+    _ffmpeg_thread_args,
+    cleanup_partial_files,
+    cleanup_stale_temp_files,
 )
 from validators import (  # noqa: E402
     ValidationError,
@@ -137,6 +140,40 @@ class TestFormatBuilderAndErrorClassifier:
         err_missing = _classify_ytdlp_error("ERROR: Video unavailable", "Instagram")
         assert err_missing.status_code == 404
         assert err_missing.code == "MEDIA_NOT_FOUND"
+
+
+class TestResourceLimitsAndCleanup:
+    def test_ffmpeg_thread_args_limited(self) -> None:
+        args = _ffmpeg_thread_args()
+        assert args[0] == "-threads"
+        assert int(args[1]) >= 1
+
+    def test_cleanup_partial_files_removes_leftovers(self, tmp_path: Path) -> None:
+        for name in ("video.mp4.part", "video.ytdl", "video.temp.mp4", "video.mp4"):
+            (tmp_path / name).write_bytes(b"x")
+        removed = cleanup_partial_files(tmp_path)
+        assert removed == 3
+        assert (tmp_path / "video.mp4").exists()
+        assert not (tmp_path / "video.mp4.part").exists()
+        assert not (tmp_path / "video.ytdl").exists()
+        assert not (tmp_path / "video.temp.mp4").exists()
+
+    def test_cleanup_stale_temp_dirs(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        stale = tmp_path / "unduhmedia_stale"
+        stale.mkdir()
+        (stale / "media.mp4.part").write_bytes(b"x")
+        fresh = tmp_path / "unduhmedia_fresh"
+        fresh.mkdir()
+        old_time = 1_000_000
+        import os as _os
+
+        _os.utime(stale, (old_time, old_time))
+        _os.utime(stale / "media.mp4.part", (old_time, old_time))
+        monkeypatch.setattr("media_service.tempfile.gettempdir", lambda: str(tmp_path))
+        removed = cleanup_stale_temp_files(max_age_seconds=60)
+        assert removed == 1
+        assert not stale.exists()
+        assert fresh.exists()
 
 
 class TestApiEndpoints:
@@ -272,6 +309,25 @@ class TestApiEndpoints:
             },
         )
         assert res.headers.get("access-control-allow-origin") is None
+
+    def test_unknown_api_path_returns_json_404_not_html(self) -> None:
+        res = client.get("/api/does-not-exist")
+        assert res.status_code == 404
+        assert "application/json" in res.headers["content-type"]
+        body = res.json()
+        assert body["error"]["code"] == "NOT_FOUND"
+
+    def test_api_method_mismatch_returns_json_405_not_html(self) -> None:
+        res = client.post("/api/download", params={"url": "https://www.youtube.com/watch?v=abc123"})
+        assert res.status_code == 405
+        assert "application/json" in res.headers["content-type"]
+        assert res.json()["error"]["code"] == "METHOD_NOT_ALLOWED"
+        assert res.headers["allow"] == "GET, HEAD"
+
+    def test_unknown_api_subpath_returns_json_404_not_405(self) -> None:
+        res = client.get("/api/info/extra")
+        assert res.status_code == 404
+        assert res.json()["error"]["code"] == "NOT_FOUND"
 
     @pytest.mark.skipif(
         not (BACKEND_DIR.parent / "frontend" / "dist" / "index.html").is_file(),
