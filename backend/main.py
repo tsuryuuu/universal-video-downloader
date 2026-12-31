@@ -62,7 +62,7 @@ app.add_middleware(
     allow_origins=_parse_cors_origins(),
     allow_origin_regex=_parse_cors_origin_regex(),
     allow_credentials=False,
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_methods=["GET", "HEAD", "POST", "OPTIONS"],
     allow_headers=["Content-Type", "Accept"],
     expose_headers=["Content-Disposition", "Content-Length", "X-Media-Filename"],
 )
@@ -132,7 +132,7 @@ async def get_media_info(payload: InfoRequest) -> dict[str, Any]:
     return await extract_media_info(validated)
 
 
-@app.get("/api/download")
+@app.api_route("/api/download", methods=["GET", "HEAD"])
 async def download_media(
     url: str = Query(..., min_length=1, max_length=2048, description="Tautan video media sosial."),
     format_id: str = Query(

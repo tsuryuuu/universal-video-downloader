@@ -133,9 +133,10 @@ function triggerAnchorDownload(href, filename) {
 
 /**
  * Memicu unduhan langsung dari streaming endpoint backend.
- * Utama: validasi ringan via HEAD lalu anchor langsung agar browser mengalirkan
+ * Utama: validasi via HEAD lalu anchor langsung agar browser mengalirkan
  * file tanpa mem-buffer seluruh video di RAM (penting untuk perangkat mobile).
- * Fallback: GET penuh + blob bila HEAD tidak tersedia.
+ * Fallback: bila HEAD gagal/tidak tersedia (network error, 4xx, 5xx), lanjut ke
+ * GET penuh + blob — status sukses/gagal ditentukan dari respons GET, bukan HEAD.
  */
 export async function triggerStreamDownload(url, formatId, fallbackName = 'media.mp4') {
   const downloadEndpoint = buildDownloadUrl(url, formatId);
@@ -151,15 +152,6 @@ export async function triggerStreamDownload(url, formatId, fallbackName = 'media
     const filename = resolveFilenameFromHeaders(headResponse.headers, fallbackName);
     triggerAnchorDownload(downloadEndpoint, filename);
     return { filename, size: null };
-  }
-
-  if (headResponse && headResponse.status >= 400 && headResponse.status < 500) {
-    const errorResponse = await fetch(downloadEndpoint, { method: 'GET' });
-    const parsed = await parseErrorResponse(errorResponse);
-    const apiError = new Error(parsed.message);
-    apiError.hint = parsed.hint;
-    apiError.code = parsed.code;
-    throw apiError;
   }
 
   let response;

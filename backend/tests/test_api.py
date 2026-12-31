@@ -16,6 +16,7 @@ if str(BACKEND_DIR) not in sys.path:
 from main import app  # noqa: E402
 from media_service import (  # noqa: E402
     MediaServiceError,
+    PreparedDownload,
     _build_format_options,
     _classify_ytdlp_error,
 )
@@ -197,6 +198,39 @@ class TestApiEndpoints:
         )
         assert res.status_code == 400
         assert res.json()["error"]["code"] == "INVALID_INPUT"
+
+    def test_download_supports_head_method(self) -> None:
+        async def fake_stream():
+            yield b"fake-video-bytes"
+
+        fake_prepared = PreparedDownload(
+            stream=fake_stream(),
+            filename="Contoh Video.mp4",
+            content_type="video/mp4",
+            content_disposition=build_content_disposition("Contoh Video.mp4"),
+            content_length=16,
+        )
+        params = {
+            "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "format_id": "video-1920",
+        }
+        with patch("main.prepare_download_stream", new=AsyncMock(return_value=fake_prepared)):
+            res = client.head("/api/download", params=params)
+        assert res.status_code == 200
+        assert "attachment" in res.headers["content-disposition"]
+        assert res.headers["x-media-filename"]
+        assert res.headers["content-type"].startswith("video/mp4")
+        assert res.headers["content-length"] == "16"
+
+    def test_download_head_rejects_bad_format_id(self) -> None:
+        res = client.head(
+            "/api/download",
+            params={
+                "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                "format_id": "--exec=id",
+            },
+        )
+        assert res.status_code == 400
 
     def test_cors_header_present_for_allowed_origin(self) -> None:
         res = client.options(
