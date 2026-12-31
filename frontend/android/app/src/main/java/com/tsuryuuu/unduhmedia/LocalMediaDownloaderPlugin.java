@@ -27,10 +27,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import com.yausername.ffmpeg.FFmpeg;
 import com.yausername.youtubedl_android.YoutubeDL;
 import com.yausername.youtubedl_android.YoutubeDLRequest;
-import com.yausername.youtubedl_android.YoutubeDLResponse;
-
-import kotlin.Unit;
-import kotlin.jvm.functions.Function3;
 
 /**
  * Plugin Capacitor yang menanamkan engine yt-dlp + ffmpeg (youtubedl-android)
@@ -136,15 +132,15 @@ public class LocalMediaDownloaderPlugin extends Plugin {
                 }
 
                 String processId = "unduhmedia-" + System.currentTimeMillis();
-                YoutubeDL.getInstance().execute(request, processId, new Function3<Float, Long, String, Unit>() {
+                YoutubeDL.getInstance().execute(request, processId, new kotlin.jvm.functions.Function3<Float, Long, String, kotlin.Unit>() {
                     @Override
-                    public Unit invoke(Float progress, Long etaInSeconds, String id) {
+                    public kotlin.Unit invoke(Float progress, Long etaInSeconds, String id) {
                         JSObject data = new JSObject();
                         data.put("progress", progress);
                         data.put("eta", etaInSeconds);
                         data.put("formatId", formatId);
                         notifyListeners("downloadProgress", data);
-                        return Unit.INSTANCE;
+                        return kotlin.Unit.INSTANCE;
                     }
                 });
 
@@ -536,14 +532,24 @@ public class LocalMediaDownloaderPlugin extends Plugin {
     private static Double asDouble(Object value) {
         if (value instanceof Number) {
             return ((Number) value).doubleValue();
-    }
-        private static String asString(Object value) {
+        }
         if (value instanceof String) {
             try {
                 return Double.parseDouble((String) value);
             } catch (NumberFormatException ignored) {
                 return null;
             }
+        }
+        return null;
+    }
+
+    private static String asString(Object value) {
+        if (value instanceof String) {
+            String s = (String) value;
+            return s.isEmpty() ? null : s;
+        }
+        if (value instanceof Number) {
+            return String.valueOf(value);
         }
         return null;
     }
@@ -582,15 +588,6 @@ public class LocalMediaDownloaderPlugin extends Plugin {
             list.add(value);
         }
         return list;
-    }
-        if (value instanceof String) {
-            String s = (String) value;
-            return s.isEmpty() ? null : s;
-        }
-        if (value instanceof Number) {
-            return String.valueOf(value);
-        }
-        return null;
     }
 
     private static String[] detectPlatform(String url) {
