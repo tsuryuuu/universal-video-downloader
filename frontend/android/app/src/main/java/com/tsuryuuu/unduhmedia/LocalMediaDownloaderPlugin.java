@@ -536,7 +536,8 @@ public class LocalMediaDownloaderPlugin extends Plugin {
     private static Double asDouble(Object value) {
         if (value instanceof Number) {
             return ((Number) value).doubleValue();
-        }
+    }
+        private static String asString(Object value) {
         if (value instanceof String) {
             try {
                 return Double.parseDouble((String) value);
