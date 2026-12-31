@@ -204,3 +204,47 @@ class TestApiEndpoints:
         )
         assert res.status_code == 200
         assert res.headers.get("access-control-allow-origin") == "http://localhost:5173"
+
+    @pytest.mark.parametrize(
+        "origin",
+        [
+            "http://192.168.1.50:5173",
+            "http://10.0.0.7:3000",
+            "http://172.16.5.9:8000",
+            "https://localhost:4173",
+        ],
+    )
+    def test_cors_preflight_allows_lan_origins_via_regex(self, origin: str) -> None:
+        res = client.options(
+            "/api/info",
+            headers={
+                "Origin": origin,
+                "Access-Control-Request-Method": "POST",
+            },
+        )
+        assert res.status_code == 200
+        assert res.headers.get("access-control-allow-origin") == origin
+
+    def test_cors_preflight_rejects_unknown_origin(self) -> None:
+        res = client.options(
+            "/api/info",
+            headers={
+                "Origin": "https://evil.example",
+                "Access-Control-Request-Method": "POST",
+            },
+        )
+        assert res.headers.get("access-control-allow-origin") is None
+
+    @pytest.mark.skipif(
+        not (BACKEND_DIR.parent / "frontend" / "dist" / "index.html").is_file(),
+        reason="frontend/dist belum di-build; root fallback JSON dipakai",
+    )
+    def test_root_serves_frontend_index_when_dist_exists(self) -> None:
+        res = client.get("/")
+        assert res.status_code == 200
+        assert "text/html" in res.headers["content-type"]
+        assert "<div id=\"root\">" in res.text
+
+        res_api = client.get("/api/health")
+        assert res_api.status_code == 200
+        assert "yt_dlp" in res_api.json()

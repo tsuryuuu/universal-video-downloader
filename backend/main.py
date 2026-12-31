@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
@@ -11,6 +12,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from media_service import (
@@ -36,6 +38,19 @@ def _parse_cors_origins() -> list[str]:
     return origins or ["http://localhost:5173"]
 
 
+def _parse_cors_origin_regex() -> str | None:
+    raw = os.getenv("CORS_ORIGIN_REGEX", "").strip()
+    if raw:
+        return raw
+    # Default: izinkan localhost/127.0.0.1 dan jaringan lokal (Wi-Fi HP) dengan port bebas.
+    return (
+        r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$"
+        r"|^https?://192\.168\.\d{1,3}\.\d{1,3}(:\d+)?$"
+        r"|^https?://10\.\d{1,3}\.\d{1,3}\.\d{1,3}(:\d+)?$"
+        r"|^https?://172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}(:\d+)?$"
+    )
+
+
 app = FastAPI(
     title="UnduhMedia API",
     description="API ekstraksi metadata dan streaming media sosial berbasis yt-dlp dan ffmpeg.",
@@ -45,6 +60,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_parse_cors_origins(),
+    allow_origin_regex=_parse_cors_origin_regex(),
     allow_credentials=False,
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Content-Type", "Accept"],
@@ -143,4 +159,22 @@ async def download_media(
         prepared.stream,
         media_type=prepared.content_type,
         headers=headers,
+    )
+
+
+# Mount frontend build (frontend/dist) di root "/" paling akhir agar /api/* dan /docs
+# tetap diprioritaskan. Bila dist tidak ada (mode dev/test), root tetap JSON di atas.
+_FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+if _FRONTEND_DIST.is_dir():
+    app.mount("/", StaticFiles(directory=_FRONTEND_DIST, html=True), name="frontend")
+    logger.info("Frontend statis disajikan dari %s", _FRONTEND_DIST)
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run(
+        app,
+        host=os.getenv("HOST", "0.0.0.0"),
+        port=int(os.getenv("PORT", "8000")),
     )
