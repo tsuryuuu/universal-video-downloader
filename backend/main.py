@@ -109,7 +109,6 @@ async def handle_unexpected_error(_: Request, exc: Exception) -> JSONResponse:
     )
 
 
-@app.get("/")
 async def root() -> dict[str, Any]:
     return {
         "service": "UnduhMedia API",
@@ -162,12 +161,15 @@ async def download_media(
     )
 
 
-# Mount frontend build (frontend/dist) di root "/" paling akhir agar /api/* dan /docs
-# tetap diprioritaskan. Bila dist tidak ada (mode dev/test), root tetap JSON di atas.
+# Sajikan frontend build (frontend/dist) di root "/" bila ada. Mount didaftarkan
+# paling akhir agar /api/* dan /docs tetap diprioritaskan. Bila dist tidak ada
+# (mode dev/test), root "/" memakai handler JSON di atas.
 _FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 if _FRONTEND_DIST.is_dir():
     app.mount("/", StaticFiles(directory=_FRONTEND_DIST, html=True), name="frontend")
     logger.info("Frontend statis disajikan dari %s", _FRONTEND_DIST)
+else:
+    app.get("/", include_in_schema=False)(root)
 
 
 if __name__ == "__main__":

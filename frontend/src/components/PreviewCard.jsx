@@ -134,7 +134,7 @@ export default function PreviewCard({
               role="tab"
               aria-selected={activeTab === 'video'}
               onClick={() => setActiveTab('video')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-semibold transition-colors ${
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2.5 text-sm font-semibold transition-colors ${
                 activeTab === 'video'
                   ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
                   : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100'
@@ -159,7 +159,7 @@ export default function PreviewCard({
               role="tab"
               aria-selected={activeTab === 'audio'}
               onClick={() => setActiveTab('audio')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-semibold transition-colors ${
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2.5 text-sm font-semibold transition-colors ${
                 activeTab === 'audio'
                   ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
                   : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100'
@@ -221,7 +221,7 @@ export default function PreviewCard({
                     type="button"
                     disabled={isDownloading || isOtherDownloading || isUnavailable}
                     onClick={() => onDownload(fmt)}
-                    className={`inline-flex h-9 w-full shrink-0 items-center justify-center gap-1.5 rounded-lg px-4 text-xs font-semibold transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/30 sm:w-auto ${
+                    className={`inline-flex h-11 w-full shrink-0 items-center justify-center gap-1.5 rounded-lg px-4 text-xs font-semibold transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/30 sm:h-9 sm:w-auto ${
                       fmt.recommended
                         ? 'bg-blue-600 text-white hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-400'
                         : 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700'

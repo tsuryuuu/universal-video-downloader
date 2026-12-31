@@ -100,12 +100,67 @@ export function buildDownloadUrl(url, formatId) {
   return apiUrl(`/api/download?${params.toString()}`);
 }
 
+function resolveFilenameFromHeaders(headers, fallbackName) {
+  const encodedHeaderName = headers.get('X-Media-Filename');
+  if (encodedHeaderName) {
+    try {
+      return decodeURIComponent(encodedHeaderName);
+    } catch {
+      return encodedHeaderName;
+    }
+  }
+  const disposition = headers.get('Content-Disposition') || '';
+  const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+  if (utf8Match?.[1]) {
+    try {
+      return decodeURIComponent(utf8Match[1]);
+    } catch {
+      return utf8Match[1];
+    }
+  }
+  return fallbackName;
+}
+
+function triggerAnchorDownload(href, filename) {
+  const link = document.createElement('a');
+  link.href = href;
+  link.download = filename;
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+}
+
 /**
  * Memicu unduhan langsung dari streaming endpoint backend.
- * Membaca header Content-Disposition jika tersedia agar nama file tetap sesuai.
+ * Utama: validasi ringan via HEAD lalu anchor langsung agar browser mengalirkan
+ * file tanpa mem-buffer seluruh video di RAM (penting untuk perangkat mobile).
+ * Fallback: GET penuh + blob bila HEAD tidak tersedia.
  */
 export async function triggerStreamDownload(url, formatId, fallbackName = 'media.mp4') {
   const downloadEndpoint = buildDownloadUrl(url, formatId);
+
+  let headResponse = null;
+  try {
+    headResponse = await fetch(downloadEndpoint, { method: 'HEAD' });
+  } catch {
+    headResponse = null;
+  }
+
+  if (headResponse && headResponse.ok) {
+    const filename = resolveFilenameFromHeaders(headResponse.headers, fallbackName);
+    triggerAnchorDownload(downloadEndpoint, filename);
+    return { filename, size: null };
+  }
+
+  if (headResponse && headResponse.status >= 400 && headResponse.status < 500) {
+    const errorResponse = await fetch(downloadEndpoint, { method: 'GET' });
+    const parsed = await parseErrorResponse(errorResponse);
+    const apiError = new Error(parsed.message);
+    apiError.hint = parsed.hint;
+    apiError.code = parsed.code;
+    throw apiError;
+  }
 
   let response;
   try {
@@ -124,35 +179,10 @@ export async function triggerStreamDownload(url, formatId, fallbackName = 'media
     throw apiError;
   }
 
-  const encodedHeaderName = response.headers.get('X-Media-Filename');
-  let filename = fallbackName;
-  if (encodedHeaderName) {
-    try {
-      filename = decodeURIComponent(encodedHeaderName);
-    } catch {
-      filename = encodedHeaderName;
-    }
-  } else {
-    const disposition = response.headers.get('Content-Disposition') || '';
-    const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
-    if (utf8Match?.[1]) {
-      try {
-        filename = decodeURIComponent(utf8Match[1]);
-      } catch {
-        filename = utf8Match[1];
-      }
-    }
-  }
-
+  const filename = resolveFilenameFromHeaders(response.headers, fallbackName);
   const blob = await response.blob();
   const objectUrl = window.URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = objectUrl;
-  link.download = filename;
-  link.style.display = 'none';
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
+  triggerAnchorDownload(objectUrl, filename);
   setTimeout(() => window.URL.revokeObjectURL(objectUrl), 10000);
 
   return { filename, size: blob.size };

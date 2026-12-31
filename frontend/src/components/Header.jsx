@@ -6,7 +6,7 @@ export default function Header({ theme, onToggleTheme, backendStatus }) {
   const isOffline = backendStatus?.status === 'offline';
 
   return (
-    <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-slate-50/85 backdrop-blur-md dark:border-slate-800/80 dark:bg-[#0b0f14]/85">
+    <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-slate-50/85 pt-[env(safe-area-inset-top)] backdrop-blur-md dark:border-slate-800/80 dark:bg-[#0b0f14]/85">
       <div className="mx-auto flex h-16 max-w-4xl items-center justify-between gap-3 px-4 sm:px-6">
         <a
           href="#top"

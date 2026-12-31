@@ -210,7 +210,7 @@ export default function App() {
         backendStatus={backendStatus}
       />
 
-      <main className="mx-auto w-full max-w-4xl flex-1 px-4 pb-16 pt-8 sm:px-6 sm:pt-12">
+      <main className="mx-auto w-full max-w-4xl flex-1 px-4 pb-[calc(4rem+env(safe-area-inset-bottom))] pt-8 sm:px-6 sm:pt-12">
         <div className="mx-auto max-w-2xl text-center">
           <h1 className="text-3xl font-extrabold tracking-tight text-slate-900 sm:text-4xl dark:text-slate-50">
             Unduh Video &amp; Audio Media Sosial Tanpa Ribet
@@ -314,7 +314,7 @@ export default function App() {
         </div>
       </main>
 
-      <footer className="border-t border-slate-200/80 py-6 text-center text-xs text-slate-500 dark:border-slate-800/80 dark:text-slate-400">
+      <footer className="border-t border-slate-200/80 pb-[calc(1.5rem+env(safe-area-inset-bottom))] pt-6 text-center text-xs text-slate-500 dark:border-slate-800/80 dark:text-slate-400">
         <div className="mx-auto max-w-4xl space-y-1 px-4 sm:px-6">
           <p>
             Ditenagai engine open-source <code className="font-mono font-medium">yt-dlp</code> &amp;{' '}

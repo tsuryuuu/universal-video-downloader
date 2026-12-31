@@ -142,7 +142,11 @@ class TestApiEndpoints:
     def test_root_and_health(self) -> None:
         r_root = client.get("/")
         assert r_root.status_code == 200
-        assert r_root.json()["service"] == "UnduhMedia API"
+        if (BACKEND_DIR.parent / "frontend" / "dist" / "index.html").is_file():
+            # Frontend build tersedia: root menyajikan index.html via StaticFiles.
+            assert "text/html" in r_root.headers["content-type"]
+        else:
+            assert r_root.json()["service"] == "UnduhMedia API"
 
         r_health = client.get("/api/health")
         assert r_health.status_code == 200
