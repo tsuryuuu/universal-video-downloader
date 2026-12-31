@@ -1,0 +1,15 @@
+.git
+.gitignore
+.kilo
+.kiloignore
+AGENTS.md
+TODO.md
+README.md
+Dockerfile
+.dockerignore
+**/__pycache__
+**/.pytest_cache
+backend/.venv
+backend/.env
+frontend/node_modules
+frontend/dist

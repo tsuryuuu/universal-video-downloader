@@ -7,24 +7,28 @@ Aplikasi web modern berbasis arsitektur **Client-Server** untuk mengambil metada
 ```text
 universal-video-downloader/
 ├── backend/                  # FastAPI + yt-dlp + ffmpeg streaming engine
-│   ├── main.py               # Entrypoint FastAPI, CORS, /api/health, /api/info, /api/download
+│   ├── main.py               # Entrypoint FastAPI, CORS, /api/health, /api/info, /api/download,
+│   │                         # penyajian frontend/dist di root "/", runner uvicorn (HOST/PORT)
 │   ├── validators.py         # Validasi URL ketat, allowlist domain, sanitasi anti-injection
 │   ├── media_service.py      # Eksekusi yt-dlp/ffmpeg aman (tanpa shell=True) & streaming generator
 │   ├── tests/
 │   │   └── test_api.py       # Pengujian otomatis keamanan, validasi, error handling, dan CORS
 │   ├── requirements.txt      # Dependensi Python
 │   └── .env.example          # Template konfigurasi environment
-└── frontend/                 # React + Vite + Tailwind CSS + Lucide Icons
-    ├── index.html
-    ├── package.json
-    ├── vite.config.js        # Konfigurasi Vite + proxy /api ke backend dev
-    └── src/
-        ├── App.jsx
-        ├── index.css
-        ├── main.jsx
-        ├── utils/platform.js # Deteksi platform real-time & formatter durasi/ukuran
-        ├── services/api.js   # Klien HTTP API & pemetaan pesan error ramah pengguna
-        └── components/       # Header, UrlInputCard, PreviewCard, LoadingSkeleton, dll.
+├── frontend/                 # React + Vite + Tailwind CSS + Lucide Icons (PWA)
+│   ├── index.html
+│   ├── package.json
+│   ├── vite.config.js        # Konfigurasi Vite + PWA (manifest, service worker) + proxy dev /api
+│   ├── public/               # favicon.svg & ikon PWA (192/512, maskable, apple-touch-icon)
+│   └── src/
+│       ├── App.jsx
+│       ├── index.css
+│       ├── main.jsx
+│       ├── utils/platform.js # Deteksi platform real-time & formatter durasi/ukuran
+│       ├── services/api.js   # Klien HTTP API & pemetaan pesan error ramah pengguna
+│       └── components/       # Header, UrlInputCard, PreviewCard, LoadingSkeleton, dll.
+├── Dockerfile                # Build multi-stage: Node (frontend) → Python + ffmpeg + yt-dlp
+└── .dockerignore
 ```
 
 ## Fitur Utama
@@ -38,7 +42,7 @@ universal-video-downloader/
   - Validasi skema (`http`/`https`), pencegahan kredensial URL, larangan IP privat/localhost (anti-SSRF), dan allowlist domain platform media sosial.
   - Validasi ketat `format_id` serta pemisahan argumen `--` agar URL tidak pernah dianggap sebagai flag CLI.
   - Header CORS terkonfigurasi dan pesan error dalam bahasa Indonesia yang ramah pengguna.
-- **Dark Mode & Mobile Friendly**: Tampilan bersih, mendukung mode terang/gelap (tersimpan di `localStorage`), dan responsif dari layar HP `375px` hingga desktop.
+- **Dark Mode, PWA & Mobile Friendly**: Tampilan bersih, mendukung mode terang/gelap (tersimpan di `localStorage`), responsif dari layar HP `375px` hingga desktop, dapat di-install sebagai aplikasi (PWA) dengan manifest, service worker auto-update, dan ikon khusus.
 
 ---
 
@@ -135,11 +139,74 @@ npm run dev
 Akses aplikasi melalui browser di `http://localhost:5173`.
 Pada mode development, Vite secara otomatis meneruskan (proxy) permintaan `/api/*` ke `http://127.0.0.1:8000`.
 
-Jika backend berjalan di URL berbeda saat produksi, atur environment variable saat build frontend:
+---
+
+## Menjalankan dalam 1 Server (Produksi Sederhana)
+
+Untuk penggunaan sehari-hari, backend dapat langsung menyajikan hasil build frontend sehingga cukup **satu port dan satu proses**:
+
+```bash
+# 1. Build frontend sekali saja
+cd frontend
+npm install
+npm run build
+
+# 2. Jalankan backend dari root proyek
+cd ../backend
+source .venv/bin/activate
+python main.py            # membaca HOST (default 0.0.0.0) dan PORT (default 8000)
+```
+
+Buka `http://localhost:8000` — aplikasi utuh (UI + API) tersedia di satu alamat. Swagger UI tetap dapat diakses di `/docs`.
+
+### Akses dari HP via Wi-Fi Lokal
+
+Karena server mendengarkan di `0.0.0.0`, HP di jaringan Wi-Fi yang sama dapat membuka `http://<IP-komputer>:8000` (cek IP dengan `ip addr` atau `ipconfig`).
+
+CORS sudah dikonfigurasi ramah jaringan lokal: origin `localhost`, `127.0.0.1`, serta rentang privat `192.168.*`, `10.*`, dan `172.16-31.*` dengan port bebas diterima secara default. Untuk pola lain, atur `CORS_ORIGIN_REGEX` di `backend/.env` (lihat `.env.example`).
+
+### Install sebagai PWA di HP
+
+Aplikasi ini adalah **PWA (Progressive Web App)** lengkap dengan manifest, service worker (auto-update), dan ikon:
+
+- **Android (Chrome)**: buka aplikasi, ketuk menu ⋮ → **"Instal aplikasi"** / **"Tambahkan ke layar utama"**.
+- **iOS (Safari)**: ketuk tombol **Bagikan** → **"Tambahkan ke Layar Utama"**.
+
+Setelah terpasang, aplikasi berjalan layar penuh seperti aplikasi native dan tetap dapat dibuka meski koneksi baru tersambung kembali (aset UI di-cache; unduhan media selalu lewat jaringan).
+
+> Catatan: agar prompt install muncul, buka melalui `http`/`https` non-localhost dari satu host yang sama (mode 1 server di atas sudah memenuhinya).
+
+---
+
+## Deploy dengan Docker
+
+```bash
+docker build -t unduhmedia .
+docker run -p 8000:7860 unduhmedia
+```
+
+Image memakai build multi-stage: frontend dibangun dengan Node 20, lalu runtime `python:3.12-slim` + `ffmpeg` + `yt-dlp` terbaru. Default `PORT=7860` mengikuti ketentuan Hugging Face Spaces dan dapat dioverride (mis. `-e PORT=8000`).
+
+### Deploy ke Hugging Face Spaces
+
+1. Buat Space baru dengan SDK **Docker**.
+2. Push repositori ini ke Space (Dockerfile di root otomatis terdeteksi).
+3. Space akan listen di port 7860 sesuai default `ENV PORT` — tanpa konfigurasi tambahan.
+
+### Deploy ke Render / platform serupa
+
+- **Environment**: gunakan `PORT` yang disuntik platform (sudah dibaca `main.py`), atau set Build Command `docker build` dengan Docker runtime.
+- Tidak ada penyimpanan persisten yang dibutuhkan: file sementara streaming dibersihkan otomatis setelah selesai.
+
+### Opsi Split-Host (Backend & Frontend Terpisah)
+
+Jika frontend di-host terpisah dari backend, arahkan API saat build frontend:
 
 ```bash
 VITE_API_BASE_URL=https://api.domain-anda.com npm run build
 ```
+
+Tanpa variabel ini (pilihan default dan disarankan), frontend memakai path relatif `/api` dan berjalan dalam mode 1 server.
 
 ---
 
@@ -188,6 +255,6 @@ pytest -v
 | `ffmpeg` tidak ditemukan / konversi MP3 gagal | Instal `ffmpeg` dengan `sudo apt-get install -y ffmpeg` dan pastikan tersedia di `PATH`. |
 | Video gagal diambil pada platform tertentu | Jalankan `yt-dlp -U` atau `pip install -U yt-dlp`, lalu restart server backend. |
 | Akun privat / konten dibatasi usia | Beberapa platform mewajibkan login. Konten privat tidak dapat diakses tanpa izin/cookies pemilik. |
-| Error CORS di browser | Pastikan origin frontend sudah terdaftar pada variabel `CORS_ORIGINS` di `backend/.env`. |
+| Error CORS di browser | Mode 1 server tidak memerlukan CORS. Untuk mode split-host, pastikan origin frontend terdaftar pada `CORS_ORIGINS` di `backend/.env`, atau gunakan `CORS_ORIGIN_REGEX` untuk pola origin dinamis (default sudah mengizinkan jaringan lokal `192.168.*`/`10.*`/`172.16-31.*`). |
 | Penggabungan 1080p MP4 lebih lambat | YouTube/platform modern memisahkan stream video HD dan audio; `ffmpeg` menggabungkannya agar hasil unduhan memiliki gambar dan suara sinkron. |
 | Catatan Legal | Gunakan aplikasi ini secara bertanggung jawab untuk konten milik pribadi, berlisensi bebas, atau yang telah mendapat izin dari pemilik hak cipta sesuai ketentuan layanan masing-masing platform. |
