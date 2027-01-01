@@ -81,7 +81,8 @@ export async function addDownloadProgressListener(callback) {
 }
 
 function localEngineError(err, fallbackMessage) {
-  const error = new Error(err?.message || fallbackMessage);
+  const message = err?.message || err?.errorMessage || fallbackMessage;
+  const error = new Error(message);
   error.hint = err?.hint || 'Periksa koneksi internet dan pastikan tautan bersifat publik, lalu coba lagi.';
   error.code = 'LOCAL_ENGINE_ERROR';
   return error;

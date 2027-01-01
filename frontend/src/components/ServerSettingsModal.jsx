@@ -32,7 +32,7 @@ export default function ServerSettingsModal({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [open, onClose]);
 
-  if (!open) return null;
+  if (!open || native) return null;
 
   const defaultBase = getDefaultApiBaseUrl();
 

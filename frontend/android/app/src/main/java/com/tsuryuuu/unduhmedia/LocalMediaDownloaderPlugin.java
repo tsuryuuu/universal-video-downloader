@@ -70,7 +70,22 @@ public class LocalMediaDownloaderPlugin extends Plugin {
             Context context = getContext().getApplicationContext();
             FFmpeg.getInstance().init(context);
             YoutubeDL.getInstance().init(context);
+            try {
+                YoutubeDL.getInstance().updateYoutubeDL(context, YoutubeDL.UpdateChannel._NIGHTLY);
+            } catch (Exception ignored) {
+                // Gagal memperbarui yt-dlp (mis. offline) tidak boleh menggagalkan engine.
+            }
             engineReady.set(true);
+        }
+    }
+
+    private static void applyBypassOptions(YoutubeDLRequest request, String url) {
+        request.addOption("--no-check-certificates");
+        request.addOption("--no-warnings");
+        request.addOption("--geo-bypass");
+        String lower = url == null ? "" : url.toLowerCase();
+        if (lower.contains("youtube.com") || lower.contains("youtu.be")) {
+            request.addOption("--extractor-args", "youtube:player_client=tv_embedded,android_vr,web");
         }
     }
 
@@ -88,6 +103,7 @@ public class LocalMediaDownloaderPlugin extends Plugin {
                 YoutubeDLRequest infoRequest = new YoutubeDLRequest(cleanUrl);
                 infoRequest.addOption("--dump-single-json");
                 infoRequest.addOption("--no-playlist");
+                applyBypassOptions(infoRequest, cleanUrl);
                 YoutubeDLResponse infoResponse = YoutubeDL.getInstance().execute(infoRequest);
                 Map<String, Object> info = jsonToMap(new JSONObject(infoResponse.getOut()));
                 JSONObject payload = buildInfoPayload(info, cleanUrl);
@@ -120,6 +136,7 @@ public class LocalMediaDownloaderPlugin extends Plugin {
                 request.addOption("-o", outputTemplate);
                 request.addOption("--no-playlist");
                 request.addOption("--no-mtime");
+                applyBypassOptions(request, url.trim());
 
                 if (audioOnly || formatId.startsWith("mp3-")) {
                     int bitrate = parseAudioBitrate(formatId, 192);
@@ -242,24 +259,14 @@ public class LocalMediaDownloaderPlugin extends Plugin {
     }
 
     private static String classifyError(Throwable e) {
-        String message = e.getMessage() == null ? "" : e.getMessage().toLowerCase();
-        if (message.contains("unsupported url")) {
-            return "Tautan tidak didukung oleh engine. Gunakan tautan YouTube, Instagram, Facebook, TikTok, atau X.";
-        }
-        if (message.contains("private") || message.contains("login") || message.contains("sign in") || message.contains("login required")) {
+        String raw = e.getMessage() == null ? "" : e.getMessage();
+        String cleaned = raw.replaceFirst("(?i)^\\s*ERROR:\\s*", "").trim();
+        String lower = cleaned.toLowerCase();
+        if (lower.contains("private video") || lower.contains("members-only")) {
             return "Konten ini bersifat privat atau membutuhkan login. Gunakan tautan publik.";
         }
-        if (message.contains("404") || message.contains("not found") || message.contains("no video")) {
-            return "Video atau postingan tidak ditemukan, telah dihapus, atau tidak mengandung media video.";
-        }
-        if (message.contains("429") || message.contains("rate limit") || message.contains("rate-limit")) {
-            return "Platform sedang membatasi permintaan (rate limit). Tunggu beberapa saat lalu coba lagi.";
-        }
-        if (message.contains("timed out") || message.contains("timeout") || message.contains("network") || message.contains("connection")) {
-            return "Koneksi ke platform terputus atau melewati batas waktu. Periksa internet Anda lalu coba lagi.";
-        }
-        if (message.contains("not initialized") || message.contains("library not")) {
-            return "Engine lokal belum siap. Coba lagi beberapa saat.";
+        if (!cleaned.isEmpty()) {
+            return cleaned;
         }
         return "Tidak dapat memproses tautan saat ini. Pastikan tautan valid dan bersifat publik.";
     }

@@ -1,4 +1,5 @@
 import { Download, Moon, Server, Sun } from 'lucide-react';
+import { isNativeApp } from '../services/api.js';
 
 export default function Header({
   theme,
@@ -8,6 +9,7 @@ export default function Header({
   localEngine,
   onOpenServerSettings,
 }) {
+  const native = isNativeApp();
   const isReady = backendStatus?.status === 'ok';
   const isDegraded = backendStatus?.status === 'degraded';
   const isOffline = backendStatus?.status === 'offline';
@@ -87,16 +89,18 @@ export default function Header({
             </div>
           )}
 
-          <button
-            id="server-settings-btn"
-            type="button"
-            onClick={onOpenServerSettings}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/40 dark:border-slate-700/90 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
-            aria-label="Pengaturan server"
-            title={serverUrl ? `Server: ${serverUrl}` : 'Pengaturan server'}
-          >
-            <Server className="h-[18px] w-[18px]" />
-          </button>
+          {!native && (
+            <button
+              id="server-settings-btn"
+              type="button"
+              onClick={onOpenServerSettings}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/40 dark:border-slate-700/90 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
+              aria-label="Pengaturan server"
+              title={serverUrl ? `Server: ${serverUrl}` : 'Pengaturan server'}
+            >
+              <Server className="h-[18px] w-[18px]" />
+            </button>
+          )}
 
           <button
             id="theme-toggle-btn"
