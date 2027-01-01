@@ -6,43 +6,46 @@ Aplikasi web modern berbasis arsitektur **Client-Server** untuk mengambil metada
 
 ```text
 universal-video-downloader/
-├── backend/                  # FastAPI + yt-dlp + ffmpeg streaming engine
-│   ├── main.py               # Entrypoint FastAPI, CORS, /api/health, /api/info, /api/download,
-│   │                         # penyajian frontend/dist di root "/", runner uvicorn (HOST/PORT)
-│   ├── validators.py         # Validasi URL ketat, allowlist domain, sanitasi anti-injection
-│   ├── media_service.py      # Eksekusi yt-dlp/ffmpeg aman (tanpa shell=True) & streaming generator
-│   ├── tests/
-│   │   └── test_api.py       # Pengujian otomatis keamanan, validasi, error handling, dan CORS
-│   ├── requirements.txt      # Dependensi Python
-│   └── .env.example          # Template konfigurasi environment
-├── frontend/                 # React + Vite + Tailwind CSS + Lucide Icons (PWA)
-│   ├── index.html
-│   ├── package.json
-│   ├── vite.config.js        # Konfigurasi Vite + PWA (manifest, service worker) + proxy dev /api
-│   ├── public/               # favicon.svg & ikon PWA (192/512, maskable, apple-touch-icon)
-│   └── src/
-│       ├── App.jsx
-│       ├── index.css
-│       ├── main.jsx
-│       ├── utils/platform.js # Deteksi platform real-time & formatter durasi/ukuran
-│       ├── services/api.js   # Klien HTTP API & pemetaan pesan error ramah pengguna
-│       └── components/       # Header, UrlInputCard, PreviewCard, LoadingSkeleton, dll.
-├── Dockerfile                # Build multi-stage: Node (frontend) → Python + ffmpeg + yt-dlp
-└── .dockerignore
+├── backend/                        # FastAPI + yt-dlp + ffmpeg (server/streaming mode)
+│   ├── main.py                     # Entrypoint: CORS, /api/health, /api/info, /api/download, serve frontend/dist
+│   ├── validators.py               # Validasi URL, allowlist domain, anti-SSRF, sanitasi format_id
+│   ├── media_service.py            # Eksekusi yt-dlp/ffmpeg aman (tanpa shell=True) + streaming
+│   ├── tests/test_api.py           # Pengujian keamanan, validasi, error handling, CORS
+│   ├── requirements.txt
+│   └── .env.example
+├── frontend/                       # React + Vite + Tailwind CSS (PWA + APK)
+│   ├── public/icons/               # Ikon PWA (192/512, maskable, apple-touch-icon)
+│   ├── src/
+│   │   ├── App.jsx
+│   │   ├── services/api.js         # Klien API + bridge engine lokal (Capacitor)
+│   │   ├── utils/platform.js       # Deteksi platform & formatter
+│   │   └── components/             # Header, UrlInputCard, PreviewCard, HistoryList, dll.
+│   ├── android/                    # Proyek Capacitor Android
+│   │   └── app/src/main/java/com/tsuryuuu/unduhmedia/
+│   │       └── LocalMediaDownloaderPlugin.java  # Engine lokal yt-dlp+ffmpeg di APK
+│   ├── capacitor.config.json
+│   ├── vite.config.js              # Vite + PWA (manifest/service worker) + proxy /api
+│   └── package.json
+├── .github/workflows/build-apk.yml # Build APK debug otomatis (GitHub Actions)
+├── Dockerfile                      # Multi-stage: Node build → Python + ffmpeg + yt-dlp
+├── .dockerignore
+└── README.md
 ```
 
 ## Fitur Utama
 
 - **Deteksi Platform Otomatis**: Mengenali tautan YouTube, Instagram, Facebook, TikTok, dan X/Twitter secara real-time lengkap dengan ikon dan badge platform.
 - **Input Cepat & Responsif**: Kolom input URL besar di tengah dengan tombol **Tempel** (Clipboard API), **Bersihkan**, dan dukungan tekan `Enter`.
-- **Preview Card Lengkap**: Menampilkan thumbnail, judul video, nama kreator/channel, durasi, jumlah tayangan, dan pilihan tab **Video (MP4)** maupun **Audio (MP3)**.
-- **Streaming Langsung (Tanpa Penuh Disk)**: Endpoint `/api/download` mengalirkan data media langsung ke browser menggunakan header `Content-Disposition: attachment` sehingga server tidak menumpuk file sementara untuk streaming tunggal/audio. Untuk penggabungan stream video + audio terpisah (misal YouTube 1080p MP4), `ffmpeg` menggabungkannya secara otomatis dan langsung menghapus file sementara segera setelah respons selesai (bahkan jika pengguna membatalkan unduhan).
+- **Preview Card Lengkap**: Menampilkan thumbnail, judul, kreator/channel, durasi, jumlah tayangan, dan pilihan tab **Video (MP4)** maupun **Audio (MP3)**.
+- **Resolusi HD (MP4) + MP3**: Pilihan kualitas MP4 hingga resolusi yang tersedia (termasuk 1080p/720p/480p/360p; stream video+audio dipisah digabung otomatis oleh `ffmpeg`) dan audio MP3 (64–320 kbps).
+- **Streaming Langsung (Tanpa Penuh Disk)**: Endpoint `/api/download` mengalirkan media langsung ke browser (`Content-Disposition: attachment`) tanpa menumpuk file untuk streaming tunggal/audio. Untuk gabungan video+audio terpisah (mis. YouTube HD), `ffmpeg` menggabungkan sementara lalu file sementara dihapus otomatis setelah respons selesai (termasuk jika unduhan dibatalkan).
 - **Keamanan Berlapis**:
   - Tidak pernah menggunakan `shell=True` saat memanggil `yt-dlp` atau `ffmpeg`.
   - Validasi skema (`http`/`https`), pencegahan kredensial URL, larangan IP privat/localhost (anti-SSRF), dan allowlist domain platform media sosial.
   - Validasi ketat `format_id` serta pemisahan argumen `--` agar URL tidak pernah dianggap sebagai flag CLI.
   - Header CORS terkonfigurasi dan pesan error dalam bahasa Indonesia yang ramah pengguna.
-- **Dark Mode, PWA & Mobile Friendly**: Tampilan bersih, mendukung mode terang/gelap (tersimpan di `localStorage`), responsif dari layar HP `375px` hingga desktop, dapat di-install sebagai aplikasi (PWA) dengan manifest, service worker auto-update, dan ikon khusus.
+- **APK Android (Engine Lokal)**: Di APK Capacitor, unduhan diproses langsung di perangkat oleh plugin `LocalMediaDownloader` (`yt-dlp` + `ffmpeg`) dan disimpan ke folder **Download/UnduhMedia** (tanpa bergantung server). Nama file diberi label kualitas/format + kode unik agar file MP4 dan MP3 tidak saling menimpa.
+- **Dark Mode, PWA & Mobile Friendly**: Tampilan bersih, mode terang/gelap (tersimpan di `localStorage`), responsif dari HP 375px ke desktop, dapat di-install sebagai PWA (manifest, service worker auto-update, ikon).
 
 ---
 
@@ -184,9 +187,10 @@ Frontend React Vite dapat dibungkus menjadi APK Android native menggunakan **Cap
 
 ### Fitur APK
 
-- Tombol **Pengaturan Server** (ikon server di header) untuk memasukkan/mengganti URL backend cloud, mis. `https://nama-space.hf.space`. URL disimpan di `localStorage` perangkat; default-nya mengikuti `VITE_API_BASE_URL` atau path relatif `/api` saat dibuka di web.
-- Saat berjalan sebagai aplikasi Android (`Capacitor.isNativePlatform()`), file MP4/MP3 diunduh langsung ke penyimpanan HP (folder **Dokumen**; bila gagal, disimpan ke cache aplikasi lalu dibuka dialog bagikan/simpan).
-- Backend sudah mengizinkan origin bawaan WebView Capacitor: `http://localhost`, `https://localhost`, dan `capacitor://localhost`.
+- **Engine lokal (tanpa server)**: di APK, `LocalMediaDownloaderPlugin.java` menjalankan yt-dlp+ffmpeg di perangkat. Hasil disimpan ke **`Download/UnduhMedia`** dengan nama `<judul> [720p]-<kode>.<ext>` / `[MP3]-<kode>.<ext>`; jika nama sudah ada ditambah `(1)`, `(2)`, dst. (tidak menimpa file lama).
+- **Mode server (opsional/fallback web)**: tombol **Pengaturan Server** (ikon server di header) menyimpan URL backend (mis. `https://nama-space.hf.space`) di `localStorage`; default `VITE_API_BASE_URL` atau `/api`.
+- Di mode server pada aplikasi native, unduhan disimpan ke folder **Dokumen** (jika gagal: cache lalu dialog bagikan/simpan).
+- Backend mengizinkan origin WebView Capacitor: `http://localhost`, `https://localhost`, `capacitor://localhost`.
 
 ### Ambil File `.apk` dari GitHub Actions (Tanpa Android Studio)
 
@@ -270,10 +274,10 @@ Berisi informasi `id`, `title`, `platform`, `platform_label`, `thumbnail`, `dura
 Mengalirkan file video atau audio langsung ke browser pengguna dengan header `Content-Disposition: attachment`.
 
 Nilai `format_id` yang didukung:
-- `mp3-320`, `mp3-192`, `mp3-128` — ekstraksi dan konversi audio ke MP3 melalui `ffmpeg`.
-- `video-<tinggi>` (misal `video-1080`, `video-720`, `video-480`, `video-360`) — memilih kualitas video MP4 terbaik sesuai resolusi (beserta audio terbaik yang digabungkan bila perlu).
+- `mp3-320`, `mp3-256`, `mp3-192`, `mp3-160`, `mp3-128`, `mp3-96`, `mp3-64` — ekstraksi/konversi audio ke MP3 via `ffmpeg`.
+- `video-<tinggi>` (mis. `video-1080`, `video-720`, `video-480`, `video-360`) — pilih kualitas MP4 sesuai resolusi (video+audio digabung bila perlu).
 - `best` — kualitas MP4 terbaik yang tersedia.
-- Format ID spesifik dari hasil `/api/info` (divalidasi dengan regex ketat).
+- Format ID spesifik dari hasil `/api/info` (divalidasi regex ketat). Engine lokal APK juga menerima selector `height:<tinggi>` (mis. `height:1080`).
 
 ---
 
@@ -290,9 +294,10 @@ pytest -v
 
 | Gejala | Penyebab & Solusi |
 | --- | --- |
-| `ffmpeg` tidak ditemukan / konversi MP3 gagal | Instal `ffmpeg` dengan `sudo apt-get install -y ffmpeg` dan pastikan tersedia di `PATH`. |
-| Video gagal diambil pada platform tertentu | Jalankan `yt-dlp -U` atau `pip install -U yt-dlp`, lalu restart server backend. |
-| Akun privat / konten dibatasi usia | Beberapa platform mewajibkan login. Konten privat tidak dapat diakses tanpa izin/cookies pemilik. |
-| Error CORS di browser | Mode 1 server tidak memerlukan CORS. Untuk mode split-host, pastikan origin frontend terdaftar pada `CORS_ORIGINS` di `backend/.env`, atau gunakan `CORS_ORIGIN_REGEX` untuk pola origin dinamis (default sudah mengizinkan jaringan lokal `192.168.*`/`10.*`/`172.16-31.*`). |
-| Penggabungan 1080p MP4 lebih lambat | YouTube/platform modern memisahkan stream video HD dan audio; `ffmpeg` menggabungkannya agar hasil unduhan memiliki gambar dan suara sinkron. |
-| Catatan Legal | Gunakan aplikasi ini secara bertanggung jawab untuk konten milik pribadi, berlisensi bebas, atau yang telah mendapat izin dari pemilik hak cipta sesuai ketentuan layanan masing-masing platform. |
+| `ffmpeg` tidak ditemukan / konversi MP3 gagal | Instal `ffmpeg` (`sudo apt-get install -y ffmpeg`) dan pastikan ada di `PATH`. |
+| Video gagal diambil pada platform tertentu | Jalankan `yt-dlp -U` atau `pip install -U yt-dlp`, lalu restart server. APK lokal juga mencoba update yt-dlp saat inisialisasi (jika online). |
+| Akun privat / konten dibatasi usia | Konten privat/login-only tidak bisa diakses tanpa izin/cookies pemilik. |
+| Error CORS di browser | Mode 1 server tidak butuh CORS. Untuk split-host, set `CORS_ORIGINS`/`CORS_ORIGIN_REGEX` di `backend/.env` (default mengizinkan localhost & LAN `192.168.*`/`10.*`/`172.16-31.*`). |
+| MP4 HD lambat / butuh waktu gabung | YouTube memisah stream video HD dan audio; `ffmpeg` menggabungkan agar gambar+suara sinkron. |
+| Unduhan APK tidak muncul / tertimpa | File disimpan di `Download/UnduhMedia` dengan nama berlabel kualitas/format + kode unik; jika nama sama tetap ada, ditambah `(1)`, `(2)`, dst. |
+| Catatan Legal | Gunakan hanya untuk konten milik sendiri, berlisensi bebas, atau yang punya izin pemilik hak cipta sesuai ketentuan platform. |
