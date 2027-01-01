@@ -79,14 +79,27 @@ public class LocalMediaDownloaderPlugin extends Plugin {
         }
     }
 
-    private static void applyBypassOptions(YoutubeDLRequest request, String url) {
+    private static void applyBypassOptions(YoutubeDLRequest request) {
+        request.addOption("--rm-cache-dir");
+        request.addOption("--force-ipv4");
         request.addOption("--no-check-certificates");
         request.addOption("--no-warnings");
         request.addOption("--geo-bypass");
+    }
+
+    private static boolean isYoutubeUrl(String url) {
         String lower = url == null ? "" : url.toLowerCase();
-        if (lower.contains("youtube.com") || lower.contains("youtu.be")) {
-            request.addOption("--extractor-args", "youtube:player_client=tv_embedded,android_vr,web");
+        return lower.contains("youtube.com") || lower.contains("youtu.be");
+    }
+
+    private static boolean isHttp403(Throwable error) {
+        for (Throwable current = error; current != null; current = current.getCause()) {
+            String message = current.getMessage();
+            if (message != null && (message.contains("HTTP Error 403") || message.contains("403: Forbidden"))) {
+                return true;
+            }
         }
+        return false;
     }
 
     @PluginMethod
@@ -103,7 +116,7 @@ public class LocalMediaDownloaderPlugin extends Plugin {
                 YoutubeDLRequest infoRequest = new YoutubeDLRequest(cleanUrl);
                 infoRequest.addOption("--dump-single-json");
                 infoRequest.addOption("--no-playlist");
-                applyBypassOptions(infoRequest, cleanUrl);
+                applyBypassOptions(infoRequest);
                 YoutubeDLResponse infoResponse = YoutubeDL.getInstance().execute(infoRequest);
                 Map<String, Object> info = jsonToMap(new JSONObject(infoResponse.getOut()));
                 JSONObject payload = buildInfoPayload(info, cleanUrl);
@@ -134,13 +147,12 @@ public class LocalMediaDownloaderPlugin extends Plugin {
                 String label = isAudio ? "MP3" : resolveFormatLabel(formatId);
                 String ext = isAudio ? "mp3" : "mp4";
                 String baseName = stripExtension(safeName);
-                String uniqueCode = uniqueCode();
-                String finalBase = baseName + " [" + label + "]-" + uniqueCode;
+                String finalBase = baseName + " [" + label + "]";
 
                 File candidate = new File(downloadDir, finalBase + "." + ext);
                 int counter = 1;
                 while (candidate.exists()) {
-                    finalBase = baseName + " [" + label + "]-" + uniqueCode + " (" + counter + ")";
+                    finalBase = baseName + " [" + label + "] (" + counter + ")";
                     candidate = new File(downloadDir, finalBase + "." + ext);
                     counter++;
                 }
@@ -152,7 +164,7 @@ public class LocalMediaDownloaderPlugin extends Plugin {
                 request.addOption("-o", outputTemplate);
                 request.addOption("--no-playlist");
                 request.addOption("--no-mtime");
-                applyBypassOptions(request, url.trim());
+                applyBypassOptions(request);
 
                 if (isAudio) {
                     int bitrate = parseAudioBitrate(formatId, 192);
@@ -166,18 +178,19 @@ public class LocalMediaDownloaderPlugin extends Plugin {
                     request.addOption("--remux-video", "mp4");
                 }
 
-                String processId = "unduhmedia-" + System.currentTimeMillis();
-                YoutubeDL.getInstance().execute(request, processId, new kotlin.jvm.functions.Function3<Float, Long, String, kotlin.Unit>() {
-                    @Override
-                    public kotlin.Unit invoke(Float progress, Long etaInSeconds, String id) {
-                        JSObject data = new JSObject();
-                        data.put("progress", progress);
-                        data.put("eta", etaInSeconds);
-                        data.put("formatId", formatId);
-                        notifyListeners("downloadProgress", data);
-                        return kotlin.Unit.INSTANCE;
+                for (int attempt = 0; ; attempt++) {
+                    String processId = "unduhmedia-" + System.currentTimeMillis() + "-" + attempt;
+                    try {
+                        executeDownload(request, processId, formatId);
+                        break;
+                    } catch (Exception firstError) {
+                        if (attempt == 0 && isYoutubeUrl(url) && isHttp403(firstError)) {
+                            request.addOption("--extractor-args", "youtube:player_client=android,web_safari");
+                            continue;
+                        }
+                        throw firstError;
                     }
-                });
+                }
 
                 outputFile = findOutputFile(downloadDir, finalBase, ext);
                 if (outputFile == null || !outputFile.exists()) {
@@ -211,6 +224,20 @@ public class LocalMediaDownloaderPlugin extends Plugin {
                     );
                 }
                 call.reject(classifyError(e));
+            }
+        });
+    }
+
+    private void executeDownload(YoutubeDLRequest request, String processId, String formatId) throws Exception {
+        YoutubeDL.getInstance().execute(request, processId, new kotlin.jvm.functions.Function3<Float, Long, String, kotlin.Unit>() {
+            @Override
+            public kotlin.Unit invoke(Float progress, Long etaInSeconds, String id) {
+                JSObject data = new JSObject();
+                data.put("progress", progress);
+                data.put("eta", etaInSeconds);
+                data.put("formatId", formatId);
+                notifyListeners("downloadProgress", data);
+                return kotlin.Unit.INSTANCE;
             }
         });
     }
@@ -284,11 +311,6 @@ public class LocalMediaDownloaderPlugin extends Plugin {
         int height = parseHeightSelector(formatId);
         if (height > 0) return height + "p";
         return "MP4";
-    }
-
-    private static String uniqueCode() {
-        String code = Long.toString(System.currentTimeMillis(), 36);
-        return code.length() > 5 ? code.substring(code.length() - 5) : code;
     }
 
     private static String stripExtension(String filename) {
