@@ -130,7 +130,23 @@ public class LocalMediaDownloaderPlugin extends Plugin {
                 ensureEngineInitialized();
                 File downloadDir = getDownloadDir();
                 String safeName = sanitizeFilename(requestedFilename);
-                String outputTemplate = new File(downloadDir, safeName.replace("%", "%%")).getAbsolutePath();
+                boolean isAudio = audioOnly || (formatId != null && formatId.startsWith("mp3-"));
+                String label = isAudio ? "MP3" : resolveFormatLabel(formatId);
+                String ext = isAudio ? "mp3" : "mp4";
+                String baseName = stripExtension(safeName);
+                String uniqueCode = uniqueCode();
+                String finalBase = baseName + " [" + label + "]-" + uniqueCode;
+
+                File candidate = new File(downloadDir, finalBase + "." + ext);
+                int counter = 1;
+                while (candidate.exists()) {
+                    finalBase = baseName + " [" + label + "]-" + uniqueCode + " (" + counter + ")";
+                    candidate = new File(downloadDir, finalBase + "." + ext);
+                    counter++;
+                }
+
+                String outputTemplate = new File(downloadDir, finalBase.replace("%", "%%") + ".%(ext)s")
+                    .getAbsolutePath();
 
                 YoutubeDLRequest request = new YoutubeDLRequest(url.trim());
                 request.addOption("-o", outputTemplate);
@@ -138,7 +154,7 @@ public class LocalMediaDownloaderPlugin extends Plugin {
                 request.addOption("--no-mtime");
                 applyBypassOptions(request, url.trim());
 
-                if (audioOnly || formatId.startsWith("mp3-")) {
+                if (isAudio) {
                     int bitrate = parseAudioBitrate(formatId, 192);
                     request.addOption("-f", "bestaudio/best");
                     request.addOption("--extract-audio");
@@ -147,6 +163,7 @@ public class LocalMediaDownloaderPlugin extends Plugin {
                 } else {
                     request.addOption("-f", videoSelectorFor(formatId));
                     request.addOption("--merge-output-format", "mp4");
+                    request.addOption("--remux-video", "mp4");
                 }
 
                 String processId = "unduhmedia-" + System.currentTimeMillis();
@@ -162,8 +179,8 @@ public class LocalMediaDownloaderPlugin extends Plugin {
                     }
                 });
 
-                outputFile = new File(downloadDir, safeName);
-                if (!outputFile.exists()) {
+                outputFile = findOutputFile(downloadDir, finalBase, ext);
+                if (outputFile == null || !outputFile.exists()) {
                     outputFile = findNewestFile(downloadDir);
                 }
                 if (outputFile == null || !outputFile.exists()) {
@@ -230,22 +247,66 @@ public class LocalMediaDownloaderPlugin extends Plugin {
         }
     }
 
-    private static String videoSelectorFor(String formatId) {
-        if (formatId != null && formatId.startsWith("video-")) {
+    private static int parseHeightSelector(String formatId) {
+        if (formatId == null) return -1;
+        String trimmed = formatId.trim();
+        int height = -1;
+        if (trimmed.startsWith("height:")) {
             try {
-                int height = Integer.parseInt(formatId.substring("video-".length()));
-                return "bestvideo[ext=mp4][height<=" + height + "]+bestaudio[ext=m4a]/"
-                    + "bestvideo[height<=" + height + "]+bestaudio/"
-                    + "best[ext=mp4][height<=" + height + "]/"
-                    + "best[height<=" + height + "]/best";
+                height = Integer.parseInt(trimmed.substring("height:".length()).trim());
             } catch (NumberFormatException ignored) {
-                // lanjut ke fallback di bawah
+                height = -1;
             }
+        } else if (trimmed.startsWith("video-")) {
+            try {
+                height = Integer.parseInt(trimmed.substring("video-".length()));
+            } catch (NumberFormatException ignored) {
+                height = -1;
+            }
+        }
+        return height > 0 ? height : -1;
+    }
+
+    private static String videoSelectorFor(String formatId) {
+        int height = parseHeightSelector(formatId);
+        if (height > 0) {
+            return "bestvideo[height<=" + height + "][ext=mp4]+bestaudio[ext=m4a]/"
+                + "bestvideo[height<=" + height + "]+bestaudio/"
+                + "best[height<=" + height + "]";
         }
         if (formatId == null || "best".equals(formatId)) {
             return "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[ext=mp4]/best";
         }
         return formatId;
+    }
+
+    private static String resolveFormatLabel(String formatId) {
+        int height = parseHeightSelector(formatId);
+        if (height > 0) return height + "p";
+        return "MP4";
+    }
+
+    private static String uniqueCode() {
+        String code = Long.toString(System.currentTimeMillis(), 36);
+        return code.length() > 5 ? code.substring(code.length() - 5) : code;
+    }
+
+    private static String stripExtension(String filename) {
+        int dot = filename.lastIndexOf('.');
+        return dot > 0 ? filename.substring(0, dot) : filename;
+    }
+
+    private static File findOutputFile(File dir, String base, String ext) {
+        File direct = new File(dir, base + "." + ext);
+        if (direct.exists()) return direct;
+        File[] files = dir.listFiles();
+        if (files != null) {
+            for (File file : files) {
+                String name = file.getName();
+                if (name.startsWith(base + ".") || name.startsWith(base + " (")) return file;
+            }
+        }
+        return null;
     }
 
     private static File findNewestFile(File dir) {
@@ -360,7 +421,7 @@ public class LocalMediaDownloaderPlugin extends Plugin {
         Map<Integer, Map<String, Object>> bestByTier = new java.util.HashMap<>();
         for (Map<String, Object> fmt : rawFormats) {
             String vcodec = asString(fmt.get("vcodec"));
-            if (vcodec == null || "none".equals(vcodec)) continue;
+            if (vcodec == null || vcodec.equals("none")) continue;
             Double heightVal = asDouble(fmt.get("height"));
             if (heightVal == null || heightVal <= 0) continue;
             int height = (int) Math.round(heightVal);
@@ -380,18 +441,20 @@ public class LocalMediaDownloaderPlugin extends Plugin {
             if (tbr == null) tbr = 0.0;
 
             double[] score = {
-                hasAudio ? 1 : 0,
-                isMp4 ? 1 : 0,
                 isH264 ? 1 : 0,
+                isMp4 ? 1 : 0,
+                hasAudio ? 1 : 0,
                 (fps != null && fps >= 50) ? 1 : 0,
                 tbr,
             };
 
             Map<String, Object> existing = bestByTier.get(tier);
             if (existing == null || compareScore(score, (double[]) existing.get("score")) > 0) {
-                Long size = estimateFilesize(fmt, duration);
-                if (!hasAudio && size != null && bestAudioSize != null) {
-                    size += (bestAudioSize != null ? bestAudioSize : 0L);
+                Long videoSize = estimateFilesize(fmt, duration);
+                long size = (videoSize != null ? videoSize : 0L);
+                if (!hasAudio) {
+                    Long audioSize = bestAudioSize != null ? bestAudioSize : 0L;
+                    size += audioSize;
                 }
                 Map<String, Object> entry = new java.util.HashMap<>();
                 entry.put("fmt", fmt);
@@ -418,10 +481,7 @@ public class LocalMediaDownloaderPlugin extends Plugin {
             Integer width = (Integer) entry.get("width");
             int height = (Integer) entry.get("height");
             boolean requiresMerge = !Boolean.TRUE.equals(entry.get("has_audio"));
-            boolean isMp4 = Boolean.TRUE.equals(entry.get("is_mp4"));
-            String formatId = (requiresMerge || isMp4)
-                ? ("video-" + height)
-                : String.valueOf(fmt.get("format_id") == null ? "best" : fmt.get("format_id"));
+            String formatId = "height:" + height;
 
             JSONObject option = new JSONObject();
             option.put("format_id", formatId);
