@@ -337,14 +337,14 @@ Rencana eksekusi **3 fase berurutan** untuk 5 fitur V3. Kerjakan **1 fase per se
 
 **Deskripsi:** Plugin melacak proses unduhan media aktif, menyediakan `cancelDownload()`, melanjutkan file parsial dengan `--continue`, dan melempar error berkode `CANCELED` saat dibatalkan.
 **Kriteria penerimaan:**
-- [ ] `cancelDownload` membatalkan proses yt-dlp aktif via `destroyProcessById` dan mengembalikan `{ canceled: boolean }` tanpa crash bila tidak ada unduhan aktif.
-- [ ] Unduhan yang dibatalkan reject dengan kode `CANCELED`, tidak memicu retry 403, dan memperbarui notifikasi menjadi "Unduhan dibatalkan".
-- [ ] Unduhan memakai `--continue` sehingga percobaan ulang melanjutkan file parsial; file sementara `.part`/`.ytdl` tidak tampil di daftar File Terunduh.
-- [ ] `api.js` menyediakan `cancelActiveDownload()` dan memetakan error pembatalan ke `code = 'CANCELED'`.
+- [x] `cancelDownload` membatalkan proses yt-dlp aktif via `destroyProcessById` dan mengembalikan `{ canceled: boolean }` tanpa crash bila tidak ada unduhan aktif.
+- [x] Unduhan yang dibatalkan reject dengan kode `CANCELED`, tidak memicu retry 403, dan memperbarui notifikasi menjadi "Unduhan dibatalkan".
+- [x] Unduhan memakai `--continue` sehingga percobaan ulang melanjutkan file parsial; file sementara `.part`/`.ytdl` tidak tampil di daftar File Terunduh.
+- [x] `api.js` menyediakan `cancelActiveDownload()` dan memetakan error pembatalan ke `code = 'CANCELED'`.
 
 **Verifikasi:**
-- [ ] `cd frontend && npm run lint && npm run build && npx cap sync android`
-- [ ] CI hijau (kompilasi Java).
+- [x] `cd frontend && npm run lint && npm run build && npx cap sync android`
+- [x] CI hijau (kompilasi Java, run 15).
 
 **Dependensi:** Checkpoint Fase 3.
 **File:** `LocalMediaDownloaderPlugin.java`, `DownloadNotificationHelper.java`, `frontend/src/services/api.js`.
@@ -353,15 +353,15 @@ Rencana eksekusi **3 fase berurutan** untuk 5 fitur V3. Kerjakan **1 fase per se
 
 **Deskripsi:** Menambahkan aksi **Antrikan** di `PreviewCard`, panel antrian (`DownloadQueuePanel`), dan pemroses antrian berurutan di `App.jsx` dengan batalkan, coba lagi, dan bersihkan item selesai.
 **Kriteria penerimaan:**
-- [ ] `PreviewCard` memiliki tombol **Antrikan** per format; item duplikat (URL + format yang masih menunggu/berjalan) ditolak dengan pesan jelas.
-- [ ] Antrian memproses item satu per satu; progres/ETA item aktif tampil di panel, dan status sukses/gagal/dibatalkan jelas.
-- [ ] Item menunggu dapat dihapus, item berjalan dapat dibatalkan (`cancelActiveDownload`), item gagal/dibatalkan dapat dicoba lagi, dan item selesai dapat dibersihkan.
-- [ ] Unduhan tunggal dinonaktifkan saat antrian berjalan; antrian menunggu unduhan tunggal selesai; daftar File Terunduh di-refresh setelah item antrian sukses.
-- [ ] Panel aksesibel (role list/listitem, progressbar, tombol ≥44px di mobile, label ARIA, state menunggu/berjalan/sukses/gagal kosong/dibatalkan).
+- [x] `PreviewCard` memiliki tombol **Antrikan** per format; item duplikat (URL + format yang masih menunggu/berjalan) ditolak dengan pesan jelas.
+- [x] Antrian memproses item satu per satu; progres/ETA item aktif tampil di panel, dan status sukses/gagal/dibatalkan jelas.
+- [x] Item menunggu dapat dihapus, item berjalan dapat dibatalkan (`cancelActiveDownload`), item gagal/dibatalkan dapat dicoba lagi, dan item selesai dapat dibersihkan.
+- [x] Unduhan tunggal dinonaktifkan saat antrian berjalan; antrian menunggu unduhan tunggal selesai; daftar File Terunduh di-refresh setelah item antrian sukses.
+- [x] Panel aksesibel (role list/listitem, progressbar, tombol ≥44px di mobile, label ARIA, state menunggu/berjalan/sukses/gagal kosong/dibatalkan).
 
 **Verifikasi:**
-- [ ] `cd frontend && npm run lint && npm run build && npx cap sync android`
-- [ ] Manual APK: antrikan 2 unduhan, batalkan item aktif, coba lagi item dibatalkan, amati file parsial dilanjutkan.
+- [x] `cd frontend && npm run lint && npm run build && npx cap sync android`
+- [ ] Manual APK (belum diuji — tidak ada perangkat/emulator di environment): antrikan 2 unduhan, batalkan item aktif, coba lagi item dibatalkan, amati file parsial dilanjutkan.
 
 **Dependensi:** Task 4.1.
 **File:** `DownloadQueuePanel.jsx` (baru), `PreviewCard.jsx`, `App.jsx`, `frontend/src/services/api.js`.
@@ -370,9 +370,9 @@ Rencana eksekusi **3 fase berurutan** untuk 5 fitur V3. Kerjakan **1 fase per se
 
 **Deskripsi:** Menerapkan skema versi V4.0 pada Gradle/workflow, memperbarui `AGENTS.md`, `TODO.md`, dan `README.md` untuk antrian, pembatalan, serta versi V4.
 **Kriteria penerimaan:**
-- [ ] Workflow mengekspor `VERSION_NAME=4.0.${GITHUB_RUN_NUMBER}` dan `VERSION_CODE=$((4000000 + GITHUB_RUN_NUMBER))`; fallback `build.gradle` `4.0.0` / `4000000`.
-- [ ] `README.md` menjelaskan antrian, pembatalan/lanjut, dan versi V4; tidak ada referensi versi V3 yang menyesatkan pada bagian rilis.
-- [ ] `AGENTS.md` hanya berubah pada bagian skema versioning.
+- [x] Workflow mengekspor `VERSION_NAME=4.0.${GITHUB_RUN_NUMBER}` dan `VERSION_CODE=$((4000000 + GITHUB_RUN_NUMBER))`; fallback `build.gradle` `4.0.0` / `4000000`.
+- [x] `README.md` menjelaskan antrian, pembatalan/lanjut, dan versi V4; tidak ada referensi versi V3 yang menyesatkan pada bagian rilis.
+- [x] `AGENTS.md` hanya berubah pada bagian skema versioning.
 
 **Verifikasi:**
 - [ ] `cd frontend && npm run lint && npm run build && npx cap sync android`
@@ -384,13 +384,13 @@ Rencana eksekusi **3 fase berurutan** untuk 5 fitur V3. Kerjakan **1 fase per se
 ### Task 4.4 — Verifikasi, commit & push Fase 4
 
 **Kriteria penerimaan:**
-- [ ] Semua checkbox Task 4.1–4.3 tercentang.
-- [ ] `cd frontend && npm run lint && npm run build && npx cap sync android` lulus.
+- [ ] Semua checkbox Task 4.1–4.3 tercentang (tersisa verifikasi metadata artifact & uji manual perangkat).
+- [x] `cd frontend && npm run lint && npm run build && npx cap sync android` lulus.
 - [ ] CI hijau dan artifact release `app-release.apk` terverifikasi (metadata versi V4).
-- [ ] Commit fase 4 didorong ke `main`; tidak ada keystore/secret di repo.
+- [x] Commit fase 4 didorong ke `main`; tidak ada keystore/secret di repo.
 
 **Verifikasi:**
-- [ ] `cd frontend && npm run lint && npm run build && npx cap sync android`
+- [x] `cd frontend && npm run lint && npm run build && npx cap sync android`
 - [ ] Pantau `gh run watch` sampai hijau; unduh artifact dan cek metadata.
 
 **Dependensi:** Task 4.1–4.3.
