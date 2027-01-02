@@ -97,7 +97,16 @@ export default function App() {
           updateQueue((prev) =>
             prev.map((item) =>
               item.id === next.id
-                ? { ...item, status: 'downloading', progress: 0, eta: null, message: null }
+                ? {
+                    ...item,
+                    status: 'downloading',
+                    progress: 0,
+                    eta: null,
+                    speedBytesPerSec: null,
+                    downloadedBytes: null,
+                    totalBytes: null,
+                    message: null,
+                  }
                 : item
             )
           );
@@ -115,6 +124,9 @@ export default function App() {
                       status: 'success',
                       progress: 100,
                       eta: null,
+                      speedBytesPerSec: null,
+                      downloadedBytes: null,
+                      totalBytes: null,
                       filename: result?.filename || item.filename,
                       location: result?.location || null,
                     }
@@ -132,6 +144,9 @@ export default function App() {
                       status: canceled ? 'canceled' : 'error',
                       progress: null,
                       eta: null,
+                      speedBytesPerSec: null,
+                      downloadedBytes: null,
+                      totalBytes: null,
                       message: canceled
                         ? 'Unduhan dibatalkan.'
                         : err?.message || 'Gagal mengunduh file media.',
@@ -179,20 +194,52 @@ export default function App() {
       const percent = Math.min(100, Math.max(0, data.progress));
       const eta =
         typeof data?.eta === 'number' && data.eta >= 0 ? data.eta : null;
+      const speedBytesPerSec =
+        typeof data?.speedBytesPerSec === 'number' &&
+        Number.isFinite(data.speedBytesPerSec) &&
+        data.speedBytesPerSec > 0
+          ? data.speedBytesPerSec
+          : null;
+      const downloadedBytes =
+        typeof data?.downloadedBytes === 'number' &&
+        Number.isFinite(data.downloadedBytes) &&
+        data.downloadedBytes >= 0
+          ? data.downloadedBytes
+          : null;
+      const totalBytes =
+        typeof data?.totalBytes === 'number' &&
+        Number.isFinite(data.totalBytes) &&
+        data.totalBytes > 0
+          ? data.totalBytes
+          : null;
+      const progressMeta = {
+        progress: percent,
+        eta,
+        speedBytesPerSec,
+        downloadedBytes,
+        totalBytes,
+      };
       const activeId = activeQueueIdRef.current;
       if (activeId) {
         updateQueue((prev) => {
           const target = prev.find((item) => item.id === activeId);
-          if (!target || (target.progress === percent && target.eta === eta)) {
+          if (
+            !target ||
+            (target.progress === percent &&
+              target.eta === eta &&
+              target.speedBytesPerSec === speedBytesPerSec &&
+              target.downloadedBytes === downloadedBytes &&
+              target.totalBytes === totalBytes)
+          ) {
             return prev;
           }
           return prev.map((item) =>
-            item.id === activeId ? { ...item, progress: percent, eta } : item
+            item.id === activeId ? { ...item, ...progressMeta } : item
           );
         });
         return;
       }
-      setDownloadProgress({ progress: percent, eta });
+      setDownloadProgress(progressMeta);
     }).then((remove) => {
       if (cancelled) {
         remove();
@@ -368,7 +415,13 @@ export default function App() {
     if (!mediaInfo?.webpage_url || singleBusyRef.current) return;
     singleBusyRef.current = true;
     setDownloadingFormatId(fmt.format_id);
-    setDownloadProgress({ progress: 0, eta: null });
+    setDownloadProgress({
+      progress: 0,
+      eta: null,
+      speedBytesPerSec: null,
+      downloadedBytes: null,
+      totalBytes: null,
+    });
     setError(null);
     setDownloadSuccess(null);
     setSubtitleSuccess(null);
@@ -435,6 +488,9 @@ export default function App() {
       status: 'waiting',
       progress: null,
       eta: null,
+      speedBytesPerSec: null,
+      downloadedBytes: null,
+      totalBytes: null,
       message: null,
     };
     updateQueue((prev) => [...prev, item]);
@@ -458,7 +514,16 @@ export default function App() {
     updateQueue((prev) =>
       prev.map((item) =>
         item.id === id
-          ? { ...item, status: 'waiting', progress: null, eta: null, message: null }
+          ? {
+              ...item,
+              status: 'waiting',
+              progress: null,
+              eta: null,
+              speedBytesPerSec: null,
+              downloadedBytes: null,
+              totalBytes: null,
+              message: null,
+            }
           : item
       )
     );

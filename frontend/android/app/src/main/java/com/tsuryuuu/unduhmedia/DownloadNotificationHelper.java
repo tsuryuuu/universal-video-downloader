@@ -1,6 +1,7 @@
 package com.tsuryuuu.unduhmedia;
 
 import android.Manifest;
+import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
@@ -20,13 +21,12 @@ import androidx.core.content.ContextCompat;
 final class DownloadNotificationHelper {
 
     private static final String CHANNEL_ID = "unduhmedia_downloads";
-    private static final int NOTIFICATION_ID = 1001;
+    static final int NOTIFICATION_ID = 1001;
     private static final long MIN_UPDATE_INTERVAL_MS = 1000L;
 
     private final Context context;
     private final NotificationManagerCompat notificationManager;
     private final NotificationManager systemManager;
-    private int lastPercent = -1;
     private long lastUpdateAt = 0L;
 
     DownloadNotificationHelper(Context context) {
@@ -80,6 +80,34 @@ final class DownloadNotificationHelper {
             .setPriority(NotificationCompat.PRIORITY_LOW);
     }
 
+    private PendingIntent cancelDownloadIntent() {
+        Intent intent = new Intent(context, DownloadForegroundService.class);
+        intent.setAction(DownloadForegroundService.ACTION_CANCEL);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            flags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        return PendingIntent.getService(context, 1, intent, flags);
+    }
+
+    private NotificationCompat.Builder ongoingBuilder() {
+        return baseBuilder()
+            .setOngoing(true)
+            .addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                "Batalkan",
+                cancelDownloadIntent()
+            );
+    }
+
+    Notification buildOngoingNotification() {
+        return ongoingBuilder()
+            .setContentTitle("Mengunduh media")
+            .setContentText("0% • menyiapkan unduhan")
+            .setProgress(100, 0, false)
+            .build();
+    }
+
     private void post(NotificationCompat.Builder builder) {
         if (!canNotify()) {
             return;
@@ -105,27 +133,76 @@ final class DownloadNotificationHelper {
         return String.format(java.util.Locale.US, "%02d:%02d", minutes, seconds);
     }
 
-    void start() {
-        lastPercent = -1;
-        lastUpdateAt = 0L;
-        updateProgress(0, null);
+    static String formatBytes(Long bytes) {
+        if (bytes == null || bytes < 0) {
+            return null;
+        }
+        if (bytes < 1024) {
+            return bytes + " B";
+        }
+        String[] units = {"KB", "MB", "GB", "TB"};
+        double value = bytes;
+        int unit = -1;
+        do {
+            value /= 1024.0;
+            unit++;
+        } while (value >= 1024.0 && unit < units.length - 1);
+        String pattern = value >= 100 ? "%.0f %s" : "%.1f %s";
+        return String.format(java.util.Locale.US, pattern, value, units[unit]).replace('.', ',');
     }
 
-    void updateProgress(int percent, Long etaSeconds) {
+    private static String formatByteProgress(Long downloadedBytes, Long totalBytes) {
+        String downloaded = formatBytes(downloadedBytes);
+        if (downloaded == null) {
+            return null;
+        }
+        String total = formatBytes(totalBytes);
+        return total == null ? downloaded : downloaded + " / " + total;
+    }
+
+    static String formatSpeed(Long bytesPerSec) {
+        if (bytesPerSec == null || bytesPerSec <= 0) {
+            return null;
+        }
+        String bytes = formatBytes(bytesPerSec);
+        return bytes == null ? null : bytes + "/dtk";
+    }
+
+    void start() {
+        lastUpdateAt = 0L;
+        updateProgress(0, null, null, null, null);
+    }
+
+    void updateProgress(
+        int percent,
+        Long etaSeconds,
+        Long speedBytesPerSec,
+        Long downloadedBytes,
+        Long totalBytes
+    ) {
         int clamped = Math.max(0, Math.min(100, percent));
         long now = System.currentTimeMillis();
-        if (lastPercent == clamped && now - lastUpdateAt < MIN_UPDATE_INTERVAL_MS) {
+        if (clamped < 100 && lastUpdateAt != 0L && now - lastUpdateAt < MIN_UPDATE_INTERVAL_MS) {
             return;
         }
-        lastPercent = clamped;
         lastUpdateAt = now;
 
+        StringBuilder text = new StringBuilder();
+        text.append(clamped).append('%');
+        String speedLabel = formatSpeed(speedBytesPerSec);
+        if (speedLabel != null) {
+            text.append(" • ").append(speedLabel);
+        }
+        String bytesLabel = formatByteProgress(downloadedBytes, totalBytes);
+        if (bytesLabel != null) {
+            text.append(" • ").append(bytesLabel);
+        }
         String etaLabel = etaSeconds != null ? formatEta(etaSeconds) : null;
-        String text = clamped + "%" + (etaLabel != null ? " • sisa " + etaLabel : " • menghitung sisa waktu");
-        NotificationCompat.Builder builder = baseBuilder()
+        text.append(etaLabel != null ? " • sisa " + etaLabel : " • menghitung sisa waktu");
+
+        NotificationCompat.Builder builder = ongoingBuilder()
             .setContentTitle("Mengunduh media")
-            .setContentText(text)
-            .setOngoing(true)
+            .setContentText(text.toString())
             .setProgress(100, clamped, false);
         post(builder);
     }

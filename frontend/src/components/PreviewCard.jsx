@@ -14,9 +14,11 @@ import {
 } from 'lucide-react';
 import PlatformIcon from './PlatformIcon.jsx';
 import {
+  formatBytes,
   formatDuration,
   formatEta,
   formatFileSize,
+  formatSpeed,
   formatViewCount,
   getPlatformMeta,
 } from '../utils/platform.js';
@@ -59,6 +61,14 @@ export default function PreviewCard({
   const progressPercent =
     typeof downloadProgress?.progress === 'number' ? downloadProgress.progress : null;
   const progressEta = formatEta(downloadProgress?.eta);
+  const progressSpeed = formatSpeed(downloadProgress?.speedBytesPerSec);
+  const downloadedLabel = formatBytes(downloadProgress?.downloadedBytes);
+  const totalLabel = formatBytes(downloadProgress?.totalBytes);
+  const bytesLabel = downloadedLabel
+    ? totalLabel
+      ? `${downloadedLabel} / ${totalLabel}`
+      : downloadedLabel
+    : null;
 
   return (
     <section
@@ -418,9 +428,13 @@ export default function PreviewCard({
                             style={{ width: `${activeProgress ?? 0}%` }}
                           />
                         </div>
-                        <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                          <span className="font-mono font-semibold tabular-nums">
-                            {activeProgress !== null ? `${activeProgress}%` : 'Menyiapkan…'}
+                        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                          <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono tabular-nums">
+                            <span className="font-semibold">
+                              {activeProgress !== null ? `${activeProgress}%` : 'Menyiapkan…'}
+                            </span>
+                            {progressSpeed && <span>{progressSpeed}</span>}
+                            {bytesLabel && <span>{bytesLabel}</span>}
                           </span>
                           <span className="font-mono tabular-nums">
                             {progressEta ? `Sisa waktu ${progressEta}` : 'Menghitung sisa waktu…'}

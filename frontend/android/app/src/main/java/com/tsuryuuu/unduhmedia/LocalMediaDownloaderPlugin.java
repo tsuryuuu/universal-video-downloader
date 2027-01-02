@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.media.MediaScannerConnection;
 import android.net.Uri;
+import android.os.SystemClock;
 import android.util.Log;
 
 import androidx.core.content.FileProvider;
@@ -75,6 +76,7 @@ public class LocalMediaDownloaderPlugin extends Plugin {
     private static final Pattern SHARED_URL_PATTERN = Pattern.compile("https?://[^\\s<>\"']+", Pattern.CASE_INSENSITIVE);
     private static final Object SHARE_MONITOR = new Object();
     private static volatile LocalMediaDownloaderPlugin activeInstance;
+    private static volatile LocalMediaDownloaderPlugin activeDownloadOwner;
     private static String pendingSharedText;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -251,6 +253,18 @@ public class LocalMediaDownloaderPlugin extends Plugin {
 
     @PluginMethod
     public void cancelDownload(PluginCall call) {
+        boolean canceled = cancelActive();
+        JSObject result = new JSObject();
+        result.put("canceled", canceled);
+        call.resolve(result);
+    }
+
+    static boolean requestCancelActiveDownload() {
+        LocalMediaDownloaderPlugin owner = activeDownloadOwner;
+        return owner != null && owner.cancelActive();
+    }
+
+    private boolean cancelActive() {
         String processId = activeDownloadProcessId;
         boolean canceled = false;
         if (processId != null) {
@@ -266,9 +280,7 @@ public class LocalMediaDownloaderPlugin extends Plugin {
             downloadCanceled = true;
             canceled = true;
         }
-        JSObject result = new JSObject();
-        result.put("canceled", canceled);
-        call.resolve(result);
+        return canceled;
     }
 
     private void ensureEngineInitialized() throws Exception {
@@ -349,8 +361,10 @@ public class LocalMediaDownloaderPlugin extends Plugin {
         executor.execute(() -> {
             File outputFile = null;
             DownloadNotificationHelper notifications = new DownloadNotificationHelper(getContext());
+            activeDownloadOwner = this;
             downloadCanceled = false;
             downloadTaskActive = true;
+            DownloadForegroundService.start(getContext());
             try {
                 ensureEngineInitialized();
                 File downloadDir = DownloadedFileStore.getOrCreateDownloadDir(getContext());
@@ -398,7 +412,7 @@ public class LocalMediaDownloaderPlugin extends Plugin {
                     }
                     String processId = "unduhmedia-" + System.currentTimeMillis() + "-" + attempt;
                     try {
-                        executeDownload(request, processId, formatId, notifications);
+                        executeDownload(request, processId, formatId, notifications, downloadDir, finalBase);
                         break;
                     } catch (Exception firstError) {
                         if (downloadCanceled || isCanceledError(firstError)) {
@@ -461,6 +475,10 @@ public class LocalMediaDownloaderPlugin extends Plugin {
             } finally {
                 downloadTaskActive = false;
                 activeDownloadProcessId = null;
+                if (activeDownloadOwner == this) {
+                    activeDownloadOwner = null;
+                }
+                DownloadForegroundService.stop(getContext());
             }
         });
     }
@@ -469,9 +487,12 @@ public class LocalMediaDownloaderPlugin extends Plugin {
         YoutubeDLRequest request,
         String processId,
         String formatId,
-        DownloadNotificationHelper notifications
+        DownloadNotificationHelper notifications,
+        File downloadDir,
+        String finalBase
     ) throws Exception {
         activeDownloadProcessId = processId;
+        final DownloadProgressTracker tracker = new DownloadProgressTracker(downloadDir, finalBase);
         try {
             YoutubeDL.getInstance().execute(request, processId, new kotlin.jvm.functions.Function3<Float, Long, String, kotlin.Unit>() {
                 @Override
@@ -479,13 +500,42 @@ public class LocalMediaDownloaderPlugin extends Plugin {
                     float rawProgress = progress == null ? 0f : progress;
                     int normalizedProgress = Math.max(0, Math.min(100, Math.round(rawProgress)));
                     Long eta = (etaInSeconds != null && etaInSeconds >= 0) ? etaInSeconds : null;
+                    long now = SystemClock.elapsedRealtime();
+                    ProgressSample sample = tracker.sample(now, normalizedProgress);
 
-                    JSObject data = new JSObject();
-                    data.put("progress", normalizedProgress);
-                    data.put("eta", eta == null ? JSONObject.NULL : eta.doubleValue());
-                    data.put("formatId", formatId);
-                    notifyListeners("downloadProgress", data);
-                    notifications.updateProgress(normalizedProgress, eta);
+                    notifications.updateProgress(
+                        normalizedProgress,
+                        eta,
+                        sample.speedBytesPerSec,
+                        sample.downloadedBytes,
+                        sample.totalBytes
+                    );
+
+                    if (tracker.shouldEmitWebView(now, normalizedProgress)) {
+                        JSObject data = new JSObject();
+                        data.put("progress", normalizedProgress);
+                        data.put("eta", eta == null ? JSONObject.NULL : eta.doubleValue());
+                        data.put("formatId", formatId);
+                        data.put(
+                            "speedBytesPerSec",
+                            sample.speedBytesPerSec == null
+                                ? JSONObject.NULL
+                                : sample.speedBytesPerSec.doubleValue()
+                        );
+                        data.put(
+                            "downloadedBytes",
+                            sample.downloadedBytes == null
+                                ? JSONObject.NULL
+                                : sample.downloadedBytes.doubleValue()
+                        );
+                        data.put(
+                            "totalBytes",
+                            sample.totalBytes == null
+                                ? JSONObject.NULL
+                                : sample.totalBytes.doubleValue()
+                        );
+                        notifyListeners("downloadProgress", data);
+                    }
                     return kotlin.Unit.INSTANCE;
                 }
             });
@@ -494,6 +544,99 @@ public class LocalMediaDownloaderPlugin extends Plugin {
                 activeDownloadProcessId = null;
             }
         }
+    }
+
+    private static final class ProgressSample {
+        final Long downloadedBytes;
+        final Long totalBytes;
+        final Long speedBytesPerSec;
+
+        ProgressSample(Long downloadedBytes, Long totalBytes, Long speedBytesPerSec) {
+            this.downloadedBytes = downloadedBytes;
+            this.totalBytes = totalBytes;
+            this.speedBytesPerSec = speedBytesPerSec;
+        }
+    }
+
+    private static final class DownloadProgressTracker {
+        private static final long MIN_EVENT_INTERVAL_MS = 400L;
+        private static final long MIN_SPEED_SAMPLE_MS = 200L;
+
+        private final File downloadDir;
+        private final String basePrefix;
+        private long lastBytes = -1L;
+        private long lastSampleAt = 0L;
+        private long lastEmitAt = 0L;
+        private Long smoothedSpeed = null;
+
+        DownloadProgressTracker(File downloadDir, String basePrefix) {
+            this.downloadDir = downloadDir;
+            this.basePrefix = basePrefix;
+        }
+
+        synchronized ProgressSample sample(long now, int percent) {
+            long bytes = measureDownloadedBytes(downloadDir, basePrefix);
+            Long downloaded = bytes > 0 ? bytes : null;
+            Long total = null;
+            if (downloaded != null) {
+                if (percent >= 100) {
+                    total = downloaded;
+                } else if (percent > 0) {
+                    long estimated = Math.round(bytes / (percent / 100.0));
+                    total = Math.max(estimated, bytes);
+                }
+            }
+            if (bytes > 0) {
+                if (lastBytes < 0) {
+                    lastBytes = bytes;
+                    lastSampleAt = now;
+                } else if (now - lastSampleAt >= MIN_SPEED_SAMPLE_MS) {
+                    long deltaBytes = Math.max(0L, bytes - lastBytes);
+                    long deltaMs = now - lastSampleAt;
+                    long instantSpeed = deltaBytes * 1000L / deltaMs;
+                    smoothedSpeed = smoothedSpeed == null
+                        ? instantSpeed
+                        : (smoothedSpeed * 2L + instantSpeed) / 3L;
+                    lastBytes = bytes;
+                    lastSampleAt = now;
+                }
+            }
+            Long speed = (smoothedSpeed != null && smoothedSpeed > 0) ? smoothedSpeed : null;
+            return new ProgressSample(downloaded, total, speed);
+        }
+
+        synchronized boolean shouldEmitWebView(long now, int percent) {
+            if (lastEmitAt == 0L || percent >= 100 || now - lastEmitAt >= MIN_EVENT_INTERVAL_MS) {
+                lastEmitAt = now;
+                return true;
+            }
+            return false;
+        }
+    }
+
+    private static long measureDownloadedBytes(File dir, String prefix) {
+        if (dir == null || prefix == null) {
+            return 0L;
+        }
+        File[] files = dir.listFiles();
+        if (files == null) {
+            return 0L;
+        }
+        long total = 0L;
+        for (File file : files) {
+            if (!file.isFile()) {
+                continue;
+            }
+            String name = file.getName();
+            if (!name.startsWith(prefix)) {
+                continue;
+            }
+            if (name.endsWith(".ytdl") || name.endsWith(".temp")) {
+                continue;
+            }
+            total += file.length();
+        }
+        return total;
     }
 
     private static boolean isCanceledError(Throwable error) {

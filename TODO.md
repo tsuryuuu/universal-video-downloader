@@ -396,7 +396,64 @@ Rencana eksekusi **3 fase berurutan** untuk 5 fitur V3. Kerjakan **1 fase per se
 **Dependensi:** Task 4.1–4.3.
 **File:** `TODO.md`.
 
-**Backlog V4 berikutnya (bukan Fase 4):** foreground service Android + notifikasi persisten, kecepatan/ukuran byte di progres, progres SSE server, GitHub Releases otomatis, dukungan playlist/batch, format M4A/Opus & pilihan codec, embed metadata/thumbnail/subtitle, SponsorBlock/trim, kelola file (hapus/rename/bagikan), PWA share target, rate limit backend.
+**Backlog V4 berikutnya (bukan Fase 4):** progres SSE server, GitHub Releases otomatis, dukungan playlist/batch, format M4A/Opus & pilihan codec, embed metadata/thumbnail/subtitle, SponsorBlock/trim, kelola file (hapus/rename/bagikan), PWA share target, rate limit backend. (Foreground service Android + kecepatan/ukuran byte dikerjakan di Fase 5.)
+
+---
+
+## V4.0 — Unduhan Latar Belakang & Progres Kecepatan/Byte (Fase 5)
+
+**Konteks:** Fase 4 selesai dan terverifikasi (CI hijau, metadata 4.0.17). Fase 5 adalah irisan berikutnya roadmap V4.0: engine lokal APK tetap berjalan saat aplikasi di-background/layar mati, notifikasi progres persisten dengan tombol **Batalkan**, dan progres menampilkan kecepatan serta byte terunduh/total.
+
+**Tujuan Fase 5:** Pengguna dapat memulai unduhan lalu memindahkan aplikasi ke background/layar mati; unduhan lokal tetap berjalan lewat foreground service Android, notifikasi persisten menampilkan progres + ETA + kecepatan + byte dengan aksi **Batalkan**, dan UI menampilkan informasi yang sama. Bila FGS gagal start karena kondisi OS, unduhan tetap lanjut di foreground tanpa crash.
+
+**Kepemilikan file Fase 5:** `frontend/android/app/src/main/java/com/tsuryuuu/unduhmedia/DownloadForegroundService.java` (baru), `frontend/android/app/src/main/java/com/tsuryuuu/unduhmedia/LocalMediaDownloaderPlugin.java`, `frontend/android/app/src/main/java/com/tsuryuuu/unduhmedia/DownloadNotificationHelper.java`, `frontend/android/app/src/main/AndroidManifest.xml`, `frontend/src/services/api.js`, `frontend/src/App.jsx`, `frontend/src/components/PreviewCard.jsx`, `frontend/src/components/DownloadQueuePanel.jsx`, `frontend/src/utils/platform.js`, `README.md`, `TODO.md`. Backend, workflow/versioning, signing, allowlist, dan dependency tidak diubah.
+
+### Task 5.1 — Foreground service & notifikasi persisten
+
+**Deskripsi:** Menambahkan service foreground `dataSync` untuk unduhan lokal, izin manifest yang diperlukan, dan notifikasi ongoing dengan aksi **Batalkan** yang memakai jalur pembatalan yang sama dengan `cancelDownload`.
+**Kriteria penerimaan:**
+- [ ] `DownloadForegroundService` (`android:exported="false"`, `foregroundServiceType="dataSync"`, `START_NOT_STICKY`) dinyalakan saat unduhan lokal dimulai dan dihentikan di semua jalur keluar: sukses, gagal, batal, file tidak ditemukan, dan error inisialisasi engine.
+- [ ] Manifest menambah `FOREGROUND_SERVICE` dan `FOREGROUND_SERVICE_DATA_SYNC`; `startForeground()` tetap dipanggil walau `POST_NOTIFICATIONS` ditolak, dan kegagalan start FGS ditangkap tanpa crash tanpa menggagalkan unduhan.
+- [ ] Notifikasi progres memakai `setOnlyAlertOnce(true)` + throttled, menampilkan persen + ETA + kecepatan + byte bila tersedia, serta aksi **Batalkan** yang memicu error `CANCELED`, notifikasi final "Unduhan dibatalkan", service berhenti, dan file `.part` tetap ada untuk resume.
+
+**Verifikasi:**
+- [ ] `cd frontend && npm run lint && npm run build && npx cap sync android`
+- [ ] CI **Build Android APK** hijau.
+- [ ] Manual perangkat (belum diuji bila tanpa perangkat/emulator): mulai unduhan, tekan Home/kunci layar, pastikan unduhan selesai/notifikasi berlanjut, tekan **Batalkan** di notifikasi, lalu **Coba lagi** melanjutkan file parsial.
+
+**Dependensi:** Checkpoint Fase 4.
+**File:** `DownloadForegroundService.java` (baru), `LocalMediaDownloaderPlugin.java`, `DownloadNotificationHelper.java`, `AndroidManifest.xml`.
+
+### Task 5.2 — Kecepatan & byte nyata di progres, UI, dan helper format
+
+**Deskripsi:** Menambahkan `speedBytesPerSec`, `downloadedBytes`, dan `totalBytes` (nullable) pada event `downloadProgress` dari pengukuran nyata (delta ukuran file unduhan terhadap waktu + persen), dengan throttle event WebView; menampilkan kecepatan dan byte di `PreviewCard` + `DownloadQueuePanel`.
+**Kriteria penerimaan:**
+- [ ] Event `downloadProgress` tetap mengirim `progress`, `eta`, `formatId`, dan menambah `speedBytesPerSec`, `downloadedBytes`, `totalBytes` bernilai nyata atau `null` (tanpa pembagian nol/NaN) dengan throttle.
+- [ ] `utils/platform.js` menyediakan `formatSpeed` dan `formatBytes` tanpa mengubah perilaku `formatFileSize`/`formatEta`.
+- [ ] `PreviewCard` dan `DownloadQueuePanel` menampilkan kecepatan dan `terunduh / total` saat tersedia, aman saat `null`, rapi di 375px, mempertahankan progressbar ARIA, ETA, tombol ≥44px, dan dark mode.
+
+**Verifikasi:**
+- [ ] `cd frontend && npm run lint && npm run build && npx cap sync android`
+- [ ] Manual perangkat/UI (bila tersedia): amati kecepatan dan byte pada unduhan tunggal serta item antrian; fallback tampil rapi saat data belum tersedia.
+
+**Dependensi:** Task 5.1.
+**File:** `LocalMediaDownloaderPlugin.java`, `frontend/src/services/api.js`, `frontend/src/App.jsx`, `frontend/src/components/PreviewCard.jsx`, `frontend/src/components/DownloadQueuePanel.jsx`, `frontend/src/utils/platform.js`.
+
+### Task 5.3 — Dokumentasi, verifikasi & push Fase 5
+
+**Deskripsi:** Memperbarui `README.md`/`TODO.md` untuk unduhan latar belakang, notifikasi persisten + tombol Batal, serta batasan waktu foreground service `dataSync` Android 15; memverifikasi lint/build/sync dan CI.
+**Kriteria penerimaan:**
+- [x] `README.md` menjelaskan unduhan latar belakang/notifikasi persisten + tombol Batal dan batasan (termasuk batas waktu foreground service `dataSync` Android 15); `TODO.md` memuat Fase 5.
+- [ ] `cd frontend && npm run lint && npm run build && npx cap sync android` lulus.
+- [ ] CI hijau dan metadata artifact `4.0.<run_number>` / `4000000+run_number` terverifikasi via langkah **Verify release APK metadata** (tanpa mengunduh artifact penuh).
+- [ ] Commit fase 5 didorong ke `main`; tidak ada secret/keystore di repo.
+
+**Verifikasi:**
+- [ ] `cd frontend && npm run lint && npm run build && npx cap sync android`
+- [ ] Pantau workflow **Build Android APK** sampai hijau; verifikasi metadata dari log step verifikasi.
+
+**Dependensi:** Task 5.1, Task 5.2.
+**File:** `README.md`, `TODO.md`.
 
 ---
 
@@ -409,7 +466,8 @@ Rencana eksekusi **3 fase berurutan** untuk 5 fitur V3. Kerjakan **1 fase per se
 | `github.run_number` reset bila workflow dihapus/diganti nama | Sedang — `versionCode` bisa mundur dan update ditolak | Jangan ganti nama/hapus workflow; gunakan basis `3000000 + run_number`; dokumentasikan larangan reset. |
 | Kompilasi Java tidak bisa dicek lokal (tanpa JDK/Android SDK) | Sedang — error kompilasi baru terlihat di CI | Perubahan Java kecil dan terisolasi per task; push/CI hijau sebagai syarat wajib sebelum menandai task selesai; helper class terpisah untuk logika baru. |
 | Scoped storage Android 10+ pada penulisan langsung ke `Download/UnduhMedia` | Tinggi — file/list/open bisa gagal di perangkat/versi tertentu | Uji API 29, 33, dan 35; pertahankan path yang sudah terbukti dipakai plugin; bila gagal, rencanakan migrasi MediaStore sebagai pekerjaan terpisah (bukan V3). |
-| Proses unduhan dibunuh OS saat aplikasi di background | Sedang — unduhan tidak selesai | Catat sebagai batasan V3 (notifikasi tanpa foreground service); kandidat V3.1. |
+| Proses unduhan dibunuh OS saat aplikasi di background | Sedang — unduhan tidak selesai | Foreground service `dataSync` (Fase 5) menjaga proses tetap hidup; batas waktu FGS `dataSync` Android 15 (6 jam per 24 jam) tetap berlaku dan unduhan dapat dilanjutkan dari `.part` lewat `--continue`. |
+| FGS gagal start (pembatasan latar belakang Android 12+ / `SecurityException`) | Rendah | `startForeground` dibungkus penanganan exception tanpa crash; unduhan lanjut di foreground seperti perilaku sebelumnya; service `START_NOT_STICKY` tidak restart zombie. |
 | Izin `POST_NOTIFICATIONS` ditolak pengguna | Rendah | Unduhan tetap berjalan; semua pemanggilan notifikasi dibungkus pengecekan izin dan tidak boleh melempar exception. |
 | Nama/lokasi file subtitle bervariasi antar-situs | Rendah | Deteksi file `.srt` baru berdasarkan snapshot folder; beri error jelas bila tidak ada; uji beberapa platform. |
 | Perubahan plugin lintas fase pada file Java yang sama | Sedang — konflik/regresi | Kerjakan berurutan, method-scoped, commit tiap fase; jangan refactor di luar scope fase. |

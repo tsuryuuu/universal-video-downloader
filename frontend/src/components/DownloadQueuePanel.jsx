@@ -7,7 +7,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { formatEta } from '../utils/platform.js';
+import { formatBytes, formatEta, formatSpeed } from '../utils/platform.js';
 
 const STATUS_META = {
   waiting: {
@@ -103,6 +103,14 @@ export default function DownloadQueuePanel({
               ? Math.min(100, Math.max(0, Math.round(item.progress)))
               : null;
           const etaLabel = formatEta(item.eta);
+          const speedLabel = formatSpeed(item.speedBytesPerSec);
+          const downloadedLabel = formatBytes(item.downloadedBytes);
+          const totalLabel = formatBytes(item.totalBytes);
+          const bytesLabel = downloadedLabel
+            ? totalLabel
+              ? `${downloadedLabel} / ${totalLabel}`
+              : downloadedLabel
+            : null;
           const isDownloading = item.status === 'downloading';
           const canRetry = item.status === 'error' || item.status === 'canceled';
           const canRemove = item.status !== 'downloading';
@@ -170,9 +178,13 @@ export default function DownloadQueuePanel({
                           style={{ width: `${percent ?? 0}%` }}
                         />
                       </div>
-                      <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                        <span className="font-mono font-semibold tabular-nums">
-                          {percent !== null ? `${percent}%` : 'Menyiapkan…'}
+                      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                        <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono tabular-nums">
+                          <span className="font-semibold">
+                            {percent !== null ? `${percent}%` : 'Menyiapkan…'}
+                          </span>
+                          {speedLabel && <span>{speedLabel}</span>}
+                          {bytesLabel && <span>{bytesLabel}</span>}
                         </span>
                         <span className="font-mono tabular-nums">
                           {etaLabel

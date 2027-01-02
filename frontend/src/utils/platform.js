@@ -177,6 +177,39 @@ export function formatFileSize(bytes) {
   return `~${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
+export function formatBytes(bytes) {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) {
+    return null;
+  }
+  if (bytes < 1024) {
+    return `${Math.round(bytes)} B`;
+  }
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let value = bytes;
+  let unit = -1;
+  do {
+    value /= 1024;
+    unit += 1;
+  } while (value >= 1024 && unit < units.length - 1);
+  const digits = value >= 100 ? 0 : 1;
+  return `${value.toLocaleString('id-ID', {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  })} ${units[unit]}`;
+}
+
+export function formatSpeed(bytesPerSec) {
+  if (
+    typeof bytesPerSec !== 'number' ||
+    !Number.isFinite(bytesPerSec) ||
+    bytesPerSec <= 0
+  ) {
+    return null;
+  }
+  const formatted = formatBytes(bytesPerSec);
+  return formatted ? `${formatted}/dtk` : null;
+}
+
 export function formatViewCount(views) {
   if (typeof views !== 'number' || !Number.isFinite(views) || views < 0) {
     return null;
