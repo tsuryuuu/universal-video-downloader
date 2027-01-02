@@ -375,8 +375,8 @@ Rencana eksekusi **3 fase berurutan** untuk 5 fitur V3. Kerjakan **1 fase per se
 - [x] `AGENTS.md` hanya berubah pada bagian skema versioning.
 
 **Verifikasi:**
-- [ ] `cd frontend && npm run lint && npm run build && npx cap sync android`
-- [ ] CI hijau; metadata artifact `versionName` `4.0.<run_number>` dan `versionCode` `4000000 + <run_number>`.
+- [x] `cd frontend && npm run lint && npm run build && npx cap sync android`
+- [x] CI hijau; metadata artifact terverifikasi via `aapt2 dump badging` (run 16): `versionCode='4000016'`, `versionName='4.0.16'`.
 
 **Dependensi:** Task 4.1, Task 4.2.
 **File:** `.github/workflows/build-apk.yml`, `frontend/android/app/build.gradle`, `AGENTS.md`, `README.md`, `TODO.md`.
@@ -384,14 +384,14 @@ Rencana eksekusi **3 fase berurutan** untuk 5 fitur V3. Kerjakan **1 fase per se
 ### Task 4.4 — Verifikasi, commit & push Fase 4
 
 **Kriteria penerimaan:**
-- [ ] Semua checkbox Task 4.1–4.3 tercentang (tersisa verifikasi metadata artifact & uji manual perangkat).
+- [ ] Semua checkbox Task 4.1–4.3 tercentang (tersisa uji manual di perangkat untuk Task 4.2).
 - [x] `cd frontend && npm run lint && npm run build && npx cap sync android` lulus.
-- [ ] CI hijau dan artifact release `app-release.apk` terverifikasi (metadata versi V4).
+- [x] CI hijau dan artifact release `app-release.apk` terverifikasi (metadata versi V4, run 16).
 - [x] Commit fase 4 didorong ke `main`; tidak ada keystore/secret di repo.
 
 **Verifikasi:**
 - [x] `cd frontend && npm run lint && npm run build && npx cap sync android`
-- [ ] Pantau `gh run watch` sampai hijau; unduh artifact dan cek metadata.
+- [x] Pantau `gh run watch` sampai hijau; metadata artifact diverifikasi dari log step **Verify release APK metadata** (artifact 193 MB tidak diunduh penuh karena throughput environment ~0,1–0,3 MB/s).
 
 **Dependensi:** Task 4.1–4.3.
 **File:** `TODO.md`.
