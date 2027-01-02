@@ -75,7 +75,8 @@ export async function addDownloadProgressListener(callback) {
       callback(data);
     });
     return typeof handle?.remove === 'function' ? handle.remove.bind(handle) : () => {};
-  } catch {
+  } catch (err) {
+    console.warn('Gagal mendaftarkan listener downloadProgress:', err);
     return () => {};
   }
 }
@@ -86,6 +87,88 @@ function localEngineError(err, fallbackMessage) {
   error.hint = err?.hint || 'Periksa koneksi internet dan pastikan tautan bersifat publik, lalu coba lagi.';
   error.code = 'LOCAL_ENGINE_ERROR';
   return error;
+}
+
+function nativeStorageError(err, fallbackMessage) {
+  const message = err?.message || err?.errorMessage || fallbackMessage;
+  const error = new Error(message);
+  error.hint = err?.hint || null;
+  error.code = 'LOCAL_ENGINE_ERROR';
+  return error;
+}
+
+/**
+ * Daftar file MP4/MP3/SRT di folder Download/UnduhMedia (khusus APK Android).
+ */
+export async function listDownloads() {
+  if (!isNativeApp()) {
+    const error = new Error('Daftar file hanya tersedia di aplikasi Android UnduhMedia.');
+    error.code = 'LOCAL_ENGINE_ERROR';
+    throw error;
+  }
+  try {
+    const result = await LocalMediaDownloader.listDownloads();
+    return Array.isArray(result?.files) ? result.files : [];
+  } catch (err) {
+    console.warn('Gagal memuat daftar file terunduh:', err);
+    throw nativeStorageError(err, 'Gagal memuat daftar file terunduh.');
+  }
+}
+
+/**
+ * Membuka file hasil unduhan dengan aplikasi pemutar/pembaca default Android.
+ */
+export async function openDownloadedFile(filename) {
+  if (!isNativeApp()) {
+    const error = new Error('Membuka file hanya tersedia di aplikasi Android UnduhMedia.');
+    error.code = 'LOCAL_ENGINE_ERROR';
+    throw error;
+  }
+  try {
+    return await LocalMediaDownloader.openDownloadedFile({ filename });
+  } catch (err) {
+    console.warn('Gagal membuka file terunduh:', err);
+    throw nativeStorageError(err, 'Gagal membuka file.');
+  }
+}
+
+/**
+ * Mengambil URL yang diantrikan dari Share Intent saat aplikasi baru dibuka.
+ */
+export async function consumePendingShare() {
+  if (!isNativeApp()) {
+    return { hasPending: false, url: null };
+  }
+  try {
+    const result = await LocalMediaDownloader.consumePendingShare();
+    return {
+      hasPending: Boolean(result?.hasPending),
+      url: typeof result?.url === 'string' ? result.url : null,
+    };
+  } catch (err) {
+    console.warn('Gagal membaca pending share:', err);
+    return { hasPending: false, url: null };
+  }
+}
+
+/**
+ * Berlangganan event shareReceived ketika aplikasi sudah berjalan.
+ */
+export async function addShareListener(callback) {
+  if (!isNativeApp()) {
+    return () => {};
+  }
+  try {
+    const handle = await LocalMediaDownloader.addListener('shareReceived', (data) => {
+      callback({
+        url: typeof data?.url === 'string' ? data.url : null,
+      });
+    });
+    return typeof handle?.remove === 'function' ? handle.remove.bind(handle) : () => {};
+  } catch (err) {
+    console.warn('Gagal mendaftarkan listener shareReceived:', err);
+    return () => {};
+  }
 }
 
 function apiUrl(path) {
@@ -193,6 +276,30 @@ export async function fetchMediaInfo(url, signal) {
   }
 
   return response.json();
+}
+
+export async function downloadSubtitles(url, filename, language) {
+  if (!isLocalEngineActive()) {
+    const error = new Error('Unduhan subtitle hanya tersedia di aplikasi Android UnduhMedia.');
+    error.hint = 'Buka APK UnduhMedia lalu coba lagi dari engine lokal.';
+    error.code = 'LOCAL_ENGINE_ERROR';
+    throw error;
+  }
+  try {
+    const result = await LocalMediaDownloader.downloadSubtitle({
+      url,
+      filename,
+      language: language || '',
+    });
+    const files = Array.isArray(result?.files) ? result.files : [];
+    return {
+      filename: result?.filename || files[0]?.filename || null,
+      files,
+      location: result?.dir || 'Download/UnduhMedia',
+    };
+  } catch (err) {
+    throw localEngineError(err, 'Engine lokal gagal mengunduh subtitle.');
+  }
 }
 
 export function buildDownloadUrl(url, formatId) {
@@ -306,7 +413,7 @@ async function triggerNativeDownload(downloadEndpoint, fallbackName) {
  * Fallback: bila HEAD gagal/tidak tersedia (network error, 4xx, 5xx), lanjut ke
  * GET penuh + blob — status sukses/gagal ditentukan dari respons GET, bukan HEAD.
  */
-export async function triggerStreamDownload(url, formatId, fallbackName = 'media.mp4', onProgress = null) {
+export async function triggerStreamDownload(url, formatId, fallbackName = 'media.mp4', _onProgress = null) {
   if (isLocalEngineActive()) {
     try {
       const audioOnly = /^mp3-/i.test(formatId || '');
@@ -332,7 +439,7 @@ export async function triggerStreamDownload(url, formatId, fallbackName = 'media
     return triggerNativeDownload(downloadEndpoint, fallbackName);
   }
 
-  let headResponse = null;
+  let headResponse;
   try {
     headResponse = await fetch(downloadEndpoint, { method: 'HEAD' });
   } catch {

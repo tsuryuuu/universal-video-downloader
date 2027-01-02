@@ -29,3 +29,8 @@ Thumbs.db
 cookies.txt
 *.part
 *.ytdl
+
+# Android release signing (jangan pernah di-commit)
+*.jks
+*.keystore
+keystore.properties

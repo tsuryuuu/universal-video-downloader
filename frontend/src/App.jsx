@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ClipboardCheck, Download, SlidersHorizontal } from 'lucide-react';
+import { ClipboardCheck, Download, FolderOpen, SlidersHorizontal } from 'lucide-react';
 import Header from './components/Header.jsx';
 import UrlInputCard from './components/UrlInputCard.jsx';
 import LoadingSkeleton from './components/LoadingSkeleton.jsx';
@@ -7,9 +7,13 @@ import ErrorBanner from './components/ErrorBanner.jsx';
 import PreviewCard from './components/PreviewCard.jsx';
 import HistoryList from './components/HistoryList.jsx';
 import ServerSettingsModal from './components/ServerSettingsModal.jsx';
+import DownloadedFilesPanel from './components/DownloadedFilesPanel.jsx';
 import {
   addDownloadProgressListener,
+  addShareListener,
   checkBackendHealth,
+  consumePendingShare,
+  downloadSubtitles,
   fetchMediaInfo,
   getApiBaseUrl,
   isLocalEngineActive,
@@ -45,13 +49,20 @@ export default function App() {
   const [downloadingFormatId, setDownloadingFormatId] = useState(null);
   const [downloadProgress, setDownloadProgress] = useState(null);
   const [downloadSuccess, setDownloadSuccess] = useState(null);
+  const [subtitleBusy, setSubtitleBusy] = useState(false);
+  const [subtitleSuccess, setSubtitleSuccess] = useState(null);
+  const [subtitleError, setSubtitleError] = useState(null);
   const [backendStatus, setBackendStatus] = useState(null);
   const [history, setHistory] = useState(loadHistory);
   const [serverUrl, setServerUrl] = useState(getApiBaseUrl);
   const [serverSettingsOpen, setServerSettingsOpen] = useState(false);
+  const [activeView, setActiveView] = useState('download');
+  const [filesRefreshToken, setFilesRefreshToken] = useState(0);
 
   const infoAbortRef = useRef(null);
+  const processUrlRef = useRef(null);
   const localEngine = isLocalEngineActive();
+  const nativeApp = isNativeApp();
 
   const detectedPlatform = useMemo(() => detectPlatform(url), [url]);
 
@@ -76,7 +87,10 @@ export default function App() {
     let cancelled = false;
     addDownloadProgressListener((data) => {
       if (typeof data?.progress === 'number') {
-        setDownloadProgress(data.progress);
+        setDownloadProgress({
+          progress: Math.min(100, Math.max(0, data.progress)),
+          eta: typeof data?.eta === 'number' && data.eta >= 0 ? data.eta : null,
+        });
       }
     }).then((remove) => {
       if (cancelled) {
@@ -158,6 +172,9 @@ export default function App() {
       setError(null);
       setPasteNotice(null);
       setDownloadSuccess(null);
+      setDownloadProgress(null);
+      setSubtitleSuccess(null);
+      setSubtitleError(null);
       setMediaInfo(null);
 
       try {
@@ -192,14 +209,68 @@ export default function App() {
     setMediaInfo(null);
     setDownloadSuccess(null);
     setDownloadingFormatId(null);
+    setDownloadProgress(null);
+    setSubtitleBusy(false);
+    setSubtitleSuccess(null);
+    setSubtitleError(null);
   };
+
+  useEffect(() => {
+    processUrlRef.current = processUrl;
+  }, [processUrl]);
+
+  const handleSharedUrl = useCallback((sharedUrl) => {
+    const cleaned = typeof sharedUrl === 'string' ? sharedUrl.trim() : '';
+    setActiveView('download');
+    if (!cleaned) {
+      setMediaInfo(null);
+      setError({
+        message: 'Teks yang dibagikan tidak memuat tautan yang didukung.',
+        hint: 'Bagikan tautan dari YouTube, Instagram, TikTok, atau X ke UnduhMedia.',
+      });
+      return;
+    }
+    setUrl(cleaned);
+    setError(null);
+    processUrlRef.current?.(cleaned);
+  }, []);
+
+  useEffect(() => {
+    if (!nativeApp) return undefined;
+    let cancelled = false;
+    let unsubscribe = () => {};
+
+    consumePendingShare().then((pending) => {
+      if (cancelled || !pending?.hasPending) return;
+      handleSharedUrl(pending.url);
+    });
+
+    addShareListener((data) => {
+      if (cancelled) return;
+      consumePendingShare();
+      handleSharedUrl(data?.url);
+    }).then((remove) => {
+      if (cancelled) {
+        remove();
+      } else {
+        unsubscribe = remove;
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [nativeApp, handleSharedUrl]);
 
   const handleDownload = async (fmt) => {
     if (!mediaInfo?.webpage_url) return;
     setDownloadingFormatId(fmt.format_id);
-    setDownloadProgress(0);
+    setDownloadProgress({ progress: 0, eta: null });
     setError(null);
     setDownloadSuccess(null);
+    setSubtitleSuccess(null);
+    setSubtitleError(null);
 
     const safeTitle = (mediaInfo.title || 'unduhmedia-video')
       .replace(/[<>:"/\\|?*]+/g, ' ')
@@ -214,6 +285,7 @@ export default function App() {
         fallbackName
       );
       setDownloadSuccess(result);
+      setFilesRefreshToken((value) => value + 1);
     } catch (err) {
       setError({
         message: err?.message || 'Gagal mengunduh file media.',
@@ -225,6 +297,34 @@ export default function App() {
     }
   };
 
+  const handleDownloadSubtitle = async (language) => {
+    if (!mediaInfo?.webpage_url) return;
+    setSubtitleBusy(true);
+    setSubtitleSuccess(null);
+    setSubtitleError(null);
+    setError(null);
+    setDownloadSuccess(null);
+
+    const safeTitle = (mediaInfo.title || 'unduhmedia-video')
+      .replace(/[<>:"/\\|?*]+/g, ' ')
+      .trim()
+      .slice(0, 72);
+    const fallbackName = `${safeTitle || 'unduhmedia-video'}.srt`;
+
+    try {
+      const result = await downloadSubtitles(mediaInfo.webpage_url, fallbackName, language);
+      setSubtitleSuccess(result);
+      setFilesRefreshToken((value) => value + 1);
+    } catch (err) {
+      setSubtitleError({
+        message: err?.message || 'Gagal mengunduh subtitle.',
+        hint: err?.hint || 'Pastikan video memiliki subtitle lalu coba lagi.',
+      });
+    } finally {
+      setSubtitleBusy(false);
+    }
+  };
+
   const handleSaveServerUrl = (nextUrl) => {
     const normalized = setApiBaseUrl(nextUrl);
     setServerUrl(normalized);
@@ -232,6 +332,8 @@ export default function App() {
     setMediaInfo(null);
     setError(null);
     setDownloadSuccess(null);
+    setSubtitleSuccess(null);
+    setSubtitleError(null);
   };
 
   const handleSelectHistory = (historyUrl) => {
@@ -260,7 +362,46 @@ export default function App() {
       />
 
       <main className="mx-auto w-full max-w-4xl flex-1 px-4 pb-[calc(4rem+env(safe-area-inset-bottom))] pt-8 sm:px-6 sm:pt-12">
-        <div className="mx-auto max-w-2xl text-center">
+        {nativeApp && (
+          <div
+            role="tablist"
+            aria-label="Tampilan utama"
+            className="mx-auto mb-7 grid max-w-md grid-cols-2 gap-1 rounded-xl border border-slate-200/90 bg-white p-1 shadow-sm shadow-slate-900/[0.03] dark:border-slate-800 dark:bg-[#11161d]"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeView === 'download'}
+              onClick={() => setActiveView('download')}
+              className={`inline-flex h-11 items-center justify-center gap-1.5 rounded-lg text-sm font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500/40 ${
+                activeView === 'download'
+                  ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100'
+              }`}
+            >
+              <Download className="h-4 w-4" />
+              <span>Unduh Media</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeView === 'files'}
+              onClick={() => setActiveView('files')}
+              className={`inline-flex h-11 items-center justify-center gap-1.5 rounded-lg text-sm font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500/40 ${
+                activeView === 'files'
+                  ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100'
+              }`}
+            >
+              <FolderOpen className="h-4 w-4" />
+              <span>File Terunduh</span>
+            </button>
+          </div>
+        )}
+
+        {!nativeApp || activeView === 'download' ? (
+          <>
+            <div className="mx-auto max-w-2xl text-center">
           <h1 className="text-3xl font-extrabold tracking-tight text-slate-900 sm:text-4xl dark:text-slate-50">
             Unduh Video &amp; Audio Media Sosial Tanpa Ribet
           </h1>
@@ -307,10 +448,15 @@ export default function App() {
           {!loading && mediaInfo && (
             <PreviewCard
               media={mediaInfo}
+              localEngine={localEngine}
               downloadingFormatId={downloadingFormatId}
               downloadProgress={downloadProgress}
               downloadSuccess={downloadSuccess}
+              subtitleBusy={subtitleBusy}
+              subtitleSuccess={subtitleSuccess}
+              subtitleError={subtitleError}
               onDownload={handleDownload}
+              onDownloadSubtitle={handleDownloadSubtitle}
             />
           )}
 
@@ -365,6 +511,10 @@ export default function App() {
             </>
           )}
         </div>
+          </>
+        ) : (
+          <DownloadedFilesPanel refreshToken={filesRefreshToken} />
+        )}
       </main>
 
       <footer className="border-t border-slate-200/80 pb-[calc(1.5rem+env(safe-area-inset-bottom))] pt-6 text-center text-xs text-slate-500 dark:border-slate-800/80 dark:text-slate-400">

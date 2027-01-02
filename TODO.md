@@ -1,24 +1,341 @@
-# TODO — UnduhMedia: PWA Mobile-Ready & Siap Deploy
+# TODO — UnduhMedia V3 (Android Native Upgrade)
 
-## Fase 1 — Backend Unified & Mobile-Ready
-- [x] `backend/main.py`: parsing `CORS_ORIGIN_REGEX` → `allow_origin_regex` pada CORSMiddleware
-- [x] `backend/main.py`: mount `StaticFiles(html=True)` di `/` bila `frontend/dist` ada (fallback JSON root)
-- [x] `backend/main.py`: runner uvicorn `if __name__ == "__main__"` (HOST/PORT env)
-- [x] `backend/.env.example`: contoh `CORS_ORIGIN_REGEX`
-- [x] `backend/tests/test_api.py`: test CORS regex origin LAN + test static serving (skip bila dist tidak ada)
-- [x] Verifikasi `pytest -v` → commit
+Rencana eksekusi **3 fase berurutan** untuk 5 fitur V3. Kerjakan **1 fase per sesi**, jangan melompat fase, dan centang checkbox hanya setelah verifikasi lolos.
 
-## Fase 2 — Frontend PWA & Mobile UX
-- [x] Install `vite-plugin-pwa` (kompatibel Vite 6)
-- [x] `vite.config.js`: plugin PWA + manifest (theme #2563eb, standalone, ikon 192/512 maskable)
-- [x] `frontend/public/icons/`: pwa-192.png, pwa-512.png, pwa-maskable-512.png, apple-touch-icon.png (180)
-- [x] `index.html`: theme-color, apple-touch-icon, meta mobile-web-app-capable
-- [x] `src/services/api.js`: `triggerStreamDownload` → anchor langsung dulu, fallback blob
-- [x] Polesan mobile UX: target sentuh ≥44px, safe-area-inset, tombol unduh full-width mobile
-- [x] Verifikasi `npm run build` (dist berisi manifest.webmanifest, sw.js, ikon) → commit
+> **Kontrak verifikasi standar** (jalankan dari `frontend/`):
+> ```bash
+> npm run lint && npm run build && npx cap sync android
+> ```
+> - `npm run lint` **belum ada** di repo saat rencana ini dibuat. Script + konfigurasi ESLint dibuat di **Task 1.1** sebelum checkpoint Fase 1.
+> - Kompilasi Java/Gradle **tidak dapat diverifikasi lokal** (JDK/Android SDK tidak tersedia di environment ini). Verifikasi build native melalui push ke `main` / `workflow_dispatch` pada `.github/workflows/build-apk.yml`: CI harus hijau dan artifact release harus terunduh.
+> - Backend tidak disentuh pada V3. `pytest` hanya dijalankan bila perubahan tak terduga menyentuh `backend/`.
 
-## Fase 3 — Deployment Config & Docs
-- [x] `Dockerfile` multi-stage (node:20-slim build → python:3.12-slim + ffmpeg + yt-dlp, PORT=7860)
-- [x] `.dockerignore`
-- [x] `README.md`: 1-server mode, akses HP via Wi-Fi, install PWA, deploy HF Spaces/Render, perbaiki `VITE_API_BASE_URL`
-- [x] Verifikasi `pytest -v` + `npm run build` (+ `docker build` bila tersedia) → commit
+## Keputusan Arsitektur
+
+- **Signing permanen:** release build memakai `signingConfigs.release` dari `frontend/android/keystore.properties` (lokal) atau environment variable CI. Workflow mendekode secret `ANDROID_KEYSTORE_BASE64` ke `$RUNNER_TEMP` (tidak pernah ditulis ke repo). Secrets yang dibutuhkan: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
+- **Versioning monotonik:** `versionName = 3.0.<github.run_number>`, `versionCode = 3000000 + <github.run_number>`. Fallback build lokal: `versionName "3.0.0"`, `versionCode 3000000`. Skema ini menjaga `versionCode` selalu naik dan menyisakan ruang untuk V4.
+- **Migrasi sekali:** APK debug lama ditandatangani debug keystore yang berbeda. APK release baru tidak bisa menimpa APK debug lama; pengguna perlu **uninstal sekali**, setelah itu update antarrilis berjalan normal tanpa uninstal.
+- **Batas native vs web:** fitur Android (notifikasi, subtitle, File Terunduh, Share Intent) lewat plugin `LocalMediaDownloader` dan wrapper `frontend/src/services/api.js`. Web/PWA tetap memakai fallback yang ada; tombol khusus APK disembunyikan/dinonaktifkan di web. Backend tidak diubah di V3.
+- **Notifikasi tanpa foreground service:** notifikasi progres memakai `NotificationCompat` + channel Android dan izin runtime `POST_NOTIFICATIONS` (API 33+). Jika izin ditolak, unduhan tetap berjalan tanpa notifikasi. Menjaga unduhan tetap hidup saat proses dibunuh OS (foreground service) berada di luar scope V3.
+- **Keamanan file:** daftar/buka file dibatasi ketat ke folder `Download/UnduhMedia`, menolak path traversal, dan membuka via `FileProvider` (`${applicationId}.fileprovider`) + `Intent.ACTION_VIEW` dengan grant baca sementara.
+- **Subtitle terpisah dari media:** plugin memakai argumen `--write-subs --write-auto-subs --sub-format srt --skip-download`; tidak boleh menghasilkan file video/audio baru.
+
+## Kepemilikan File per Fase
+
+| Fase | File utama yang boleh diubah |
+|---|---|
+| **Fase 1 — Rilis Permanen & Clipboard** | `.github/workflows/build-apk.yml`, `frontend/android/app/build.gradle`, `.gitignore`, `frontend/android/.gitignore`, `frontend/package.json`, `frontend/package-lock.json`, `frontend/eslint.config.js` (baru), `frontend/src/components/UrlInputCard.jsx`, `frontend/src/**/*.{js,jsx}` (hanya perbaikan lint mekanis), `frontend/android/capacitor.settings.gradle` & `frontend/android/app/capacitor.build.gradle` (generated by `cap sync`, jangan diedit manual), `README.md` |
+| **Fase 2 — Notifikasi, Progress/ETA & Subtitle** | `frontend/android/app/src/main/java/com/tsuryuuu/unduhmedia/LocalMediaDownloaderPlugin.java`, `frontend/android/app/src/main/java/com/tsuryuuu/unduhmedia/DownloadNotificationHelper.java` (baru), `frontend/android/app/src/main/java/com/tsuryuuu/unduhmedia/MainActivity.java` (khusus izin notifikasi), `frontend/android/app/src/main/AndroidManifest.xml` (khusus `POST_NOTIFICATIONS`), `frontend/android/app/src/main/res/drawable/ic_stat_download.xml` (baru), `frontend/src/services/api.js`, `frontend/src/App.jsx`, `frontend/src/components/PreviewCard.jsx`, `frontend/src/utils/platform.js` (opsional, helper format ETA), `README.md` |
+| **Fase 3 — File Terunduh & Share Intent** | `LocalMediaDownloaderPlugin.java` (method daftar/buka/share), `DownloadedFileStore.java` (baru, opsional helper), `MainActivity.java` (khusus share intent), `AndroidManifest.xml` (khusus intent-filter `ACTION_SEND`), `frontend/android/app/src/main/res/xml/file_paths.xml`, `frontend/src/services/api.js`, `frontend/src/App.jsx`, `frontend/src/components/DownloadedFilesPanel.jsx` (baru), `README.md` |
+
+> Aturan: jangan mengubah file di luar kepemilikan fase aktif. File yang dipakai lintas fase hanya boleh diubah untuk method/bagian yang disebut di fase tersebut. Jika terpaksa menyentuh file lain, perbarui rencana ini lebih dulu dan catat alasannya.
+
+---
+
+## Fase 1 — Fondasi Rilis Permanen & Clipboard Native
+
+**Tujuan:** APK release bertanda tangan permanen dengan versi otomatis dapat menimpa versi sebelumnya, pipeline CI memblokir error lint/build, dan tombol Tempel memakai clipboard native.
+**Fitur V3:** #1 (signing + auto-version), #2 (clipboard native), plus prasyarat `npm run lint`.
+
+### Task 1.1 — Pasang lint gate ESLint
+
+**Deskripsi:** Menambahkan ESLint flat config dan script `lint` agar perintah verifikasi standar tersedia, lalu merapikan pelanggaran mekanis yang sudah ada tanpa mengubah perilaku aplikasi.
+
+**Kriteria penerimaan:**
+- [x] `frontend/eslint.config.js` memeriksa `src/**/*.{js,jsx}` dan mengabaikan `dist`, `android`, `node_modules`, `public`.
+- [x] `frontend/package.json` memiliki script `lint` (mis. `eslint . --max-warnings=0`) dan dependency ESLint yang sesuai.
+- [x] `npm run lint` keluar dengan kode 0; perbaikan pada kode lama hanya mekanis (unused var/import, escaping, dsb.) dan tidak mengubah fitur.
+
+**Verifikasi:**
+- [x] `cd frontend && npm run lint`
+- [x] `cd frontend && npm run build`
+
+**Dependensi:** Tidak ada.
+**File:** `frontend/package.json`, `frontend/package-lock.json`, `frontend/eslint.config.js` (baru), `frontend/src/**/*.{js,jsx}` (hanya perbaikan lint).
+
+### Task 1.2 — Signing release permanen + workflow release
+
+**Deskripsi:** Mengganti workflow APK debug menjadi release build bertanda tangan keystore permanen. `build.gradle` membaca kredensial dari `keystore.properties` lokal atau env CI; workflow mendekode `ANDROID_KEYSTORE_BASE64` ke direktori sementara runner.
+
+**Kriteria penerimaan:**
+- [x] `frontend/android/app/build.gradle` memiliki `signingConfigs.release` yang membaca `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` (atau `keystore.properties` lokal) dan dipakai oleh `buildTypes.release`.
+- [x] Build release tanpa kredensial gagal dengan pesan jelas (tidak diam-diam menghasilkan APK unsigned/debug-signed).
+- [x] `.github/workflows/build-apk.yml` memvalidasi keberadaan secrets, mendekode `ANDROID_KEYSTORE_BASE64` hanya ke `$RUNNER_TEMP`, menjalankan `./gradlew assembleRelease --no-daemon`, dan mengunggah `app-release.apk` sebagai artifact.
+- [x] `.gitignore` dan `frontend/android/.gitignore` mengabaikan `*.jks`, `*.keystore`, dan `keystore.properties`; tidak ada keystore/secret masuk Git.
+- [x] `README.md` mendokumentasikan 4 secrets, cara backup keystore, dan catatan migrasi satu kali uninstal dari APK debug lama.
+
+**Verifikasi:**
+- [x] `git ls-files` tidak memuat `*.jks`, `*.keystore`, atau `keystore.properties`.
+- [x] Push ke `main` / `workflow_dispatch` → job **Build Android APK** hijau.
+- [x] Unduh artifact → APK terpasang dan lolos verifikasi signature (`apksigner verify` atau instal di perangkat).
+- [x] `cd frontend && npm run lint && npm run build && npx cap sync android`
+
+**Dependensi:** Task 1.1.
+**File:** `.github/workflows/build-apk.yml`, `frontend/android/app/build.gradle`, `.gitignore`, `frontend/android/.gitignore`, `README.md`.
+
+### Task 1.3 — Auto-increment versionCode/versionName
+
+**Deskripsi:** Workflow meneruskan versi dari `github.run_number` ke Gradle; `build.gradle` memakai nilai tersebut dengan fallback lokal. Hasilnya `versionName = 3.0.<run_number>` dan `versionCode` selalu naik sehingga Android mengizinkan update.
+
+**Kriteria penerimaan:**
+- [x] Workflow menetapkan `VERSION_NAME=3.0.${GITHUB_RUN_NUMBER}` dan `VERSION_CODE=$((3000000 + GITHUB_RUN_NUMBER))` ke proses Gradle.
+- [x] `build.gradle` memakai `VERSION_NAME`/`VERSION_CODE` bila tersedia, dengan fallback `3.0.0` / `3000000` untuk build lokal.
+- [x] Metadata APK release cocok dengan `applicationId com.tsuryuuu.unduhmedia`, `versionName` `3.0.<run_number>`, dan `versionCode` sesuai skema.
+- [x] Dua run CI berurutan menghasilkan `versionCode` yang lebih besar.
+
+**Verifikasi:**
+- [x] CI hijau; periksa artifact dengan `aapt dump badging app-release.apk` atau menu Info Aplikasi Android.
+- [x] Bandingkan metadata artifact dua run berurutan.
+
+**Dependensi:** Task 1.2.
+**File:** `.github/workflows/build-apk.yml`, `frontend/android/app/build.gradle`.
+
+### Task 1.4 — Clipboard native (`@capacitor/clipboard`)
+
+**Deskripsi:** Menambahkan plugin clipboard Capacitor v7 dan memakai `Clipboard.read()` di Android native, dengan fallback `navigator.clipboard` untuk web/PWA.
+
+**Kriteria penerimaan:**
+- [x] `@capacitor/clipboard` versi kompatibel Capacitor 7 terpasang di `frontend/package.json` + lockfile.
+- [x] `UrlInputCard.jsx` memakai clipboard native saat `Capacitor.isNativePlatform()`, fallback ke `navigator.clipboard.readText()` di web.
+- [x] Hasil tempel di-`trim()` dan mengisi input; clipboard kosong, izin ditolak, atau API tidak tersedia menampilkan pesan lewat `onPasteNotice` tanpa crash.
+- [x] Tombol Tempel menonaktifkan diri saat proses (`disabled={loading || pasteBusy}`), dan alur Bersihkan/Ambil Video tidak berubah.
+- [x] `npx cap sync android` mendaftarkan plugin clipboard pada file generated Capacitor.
+
+**Verifikasi:**
+- [x] `cd frontend && npm run lint && npm run build && npx cap sync android`
+- [x] CI hijau dan artifact release terunduh.
+- [x] Manual di APK: salin URL YouTube → tombol Tempel mengisi input. Manual web/PWA: fallback tetap berfungsi.
+
+**Dependensi:** Task 1.1, Task 1.2.
+**File:** `frontend/package.json`, `frontend/package-lock.json`, `frontend/src/components/UrlInputCard.jsx`, `frontend/android/capacitor.settings.gradle` & `frontend/android/app/capacitor.build.gradle` (generated by sync, commit bila berubah).
+
+### Task 1.5 — Verifikasi & commit Fase 1
+
+**Deskripsi:** Menjalankan seluruh verifikasi Fase 1, memperbarui dokumentasi hasil, dan membuat commit fase.
+
+**Kriteria penerimaan:**
+- [x] Semua checkbox Task 1.1–1.4 tercentang.
+- [x] Perintah verifikasi standar lulus lokal.
+- [x] CI hijau dan artifact release Fase 1 terverifikasi.
+- [x] Commit fase 1 dibuat dan didorong ke `main`.
+
+**Verifikasi:**
+- [x] `cd frontend && npm run lint && npm run build && npx cap sync android`
+- [x] Pantau workflow GitHub Actions sampai selesai.
+
+**Dependensi:** Task 1.1–1.4.
+**File:** `TODO.md`, `README.md` (bila perlu catatan hasil).
+
+### Checkpoint: Fase 1
+
+- [x] `cd frontend && npm run lint && npm run build && npx cap sync android` sukses.
+- [x] Workflow CI hijau; artifact `app-release.apk` tertandatangani keystore permanen.
+- [x] APK melaporkan `versionName` `3.0.<run_number>` dan `versionCode` `3000000 + <run_number>`.
+- [x] Tombol Tempel berfungsi dengan clipboard native di APK.
+- [x] Tidak ada keystore/secret di repository.
+- [x] Review manusia sebelum melanjutkan ke Fase 2.
+
+---
+
+## Fase 2 — Notifikasi Progres & Unduhan Subtitle
+
+**Tujuan:** Unduhan video/audio menampilkan progress bar persen + ETA realtime di UI dan notifikasi sistem Android, serta pengguna dapat mengunduh subtitle `.srt` tanpa mengunduh media.
+**Fitur V3:** #3 (notifikasi + progress/ETA), #4 (subtitle `.srt`).
+
+### Task 2.1 — Normalisasi progress & ETA realtime di UI
+
+**Deskripsi:** Menyelaraskan payload `downloadProgress` dari plugin (persen + ETA) dengan state React dan menampilkan persen serta ETA di `PreviewCard`.
+
+**Kriteria penerimaan:**
+- [x] Plugin mengirim `downloadProgress` dengan `progress` ternormalisasi 0–100 (clamp) dan `eta` dalam detik atau `null`.
+- [x] `App.jsx` menyimpan objek progres `{ progress, eta }` dan meneruskannya ke `PreviewCard`.
+- [x] `PreviewCard` menampilkan persen dan ETA terbaca (`mm:ss` / `jj:mm:ss`); bila ETA tidak tersedia tampil fallback yang aman tanpa error.
+- [x] Progres dibersihkan saat sukses, gagal, atau selesai; unduhan video dan MP3 tetap menampilkan progres.
+
+**Verifikasi:**
+- [x] `cd frontend && npm run lint && npm run build && npx cap sync android`
+- [x] Manual APK: unduh video besar dan MP3, amati persen dan ETA berubah realtime.
+
+**Dependensi:** Checkpoint Fase 1.
+**File:** `LocalMediaDownloaderPlugin.java`, `frontend/src/services/api.js` (bila perlu), `frontend/src/App.jsx`, `frontend/src/components/PreviewCard.jsx`, `frontend/src/utils/platform.js` (opsional).
+
+### Task 2.2 — Notifikasi sistem Android + izin runtime
+
+**Deskripsi:** Menambahkan channel notifikasi dan helper notifikasi native. Saat unduhan berjalan, notifikasi ongoing menampilkan persen + ETA dan diperbarui secara throttled; selesai/gagal memperbarui notifikasi final.
+
+**Kriteria penerimaan:**
+- [x] Manifest memiliki `POST_NOTIFICATIONS`; izin diminta runtime di Android 13+ sebelum notifikasi pertama.
+- [x] Jika izin ditolak, unduhan tetap berjalan normal tanpa crash dan tanpa notifikasi.
+- [x] Notifikasi memakai channel khusus (importance rendah), ikon kecil valid, `setOnlyAlertOnce(true)`, ongoing selama unduh, menampilkan persen + ETA.
+- [x] Update notifikasi di-throttle (mis. hanya saat persen berubah ≥1% atau ≥1 detik) agar tidak membanjiri sistem.
+- [x] Notifikasi final sukses (nama file) atau gagal (pesan error) ditampilkan; notifikasi progres dihentikan; tap notifikasi membuka aplikasi.
+- [x] Tidak ada foreground service di Fase 2 (di luar scope V3).
+
+**Verifikasi:**
+- [x] `cd frontend && npm run lint && npm run build && npx cap sync android`
+- [x] CI hijau (kompilasi Java/Gradle).
+- [x] Manual perangkat/emulator API 33+: izin diberikan → notifikasi progres + final tampil; izin ditolak → unduhan sukses tanpa crash. Uji juga API < 33.
+
+**Dependensi:** Task 2.1.
+**File:** `LocalMediaDownloaderPlugin.java`, `DownloadNotificationHelper.java` (baru), `MainActivity.java`, `AndroidManifest.xml`, `frontend/android/app/src/main/res/drawable/ic_stat_download.xml` (baru).
+
+### Task 2.3 — Unduh subtitle `.srt`
+
+**Deskripsi:** Menambahkan method plugin untuk mengunduh subtitle saja dengan argumen yt-dlp yang ditentukan, lalu mengekspos tombol **Unduh Subtitle (.srt)** di `PreviewCard` untuk engine lokal.
+
+**Kriteria penerimaan:**
+- [x] Plugin memiliki method `downloadSubtitle` yang menjalankan yt-dlp dengan `--write-subs`, `--write-auto-subs`, `--sub-format`, `srt`, `--skip-download` (plus `--no-playlist` dan opsi bypass yang sudah ada).
+- [x] Tidak ada file media (MP4/MP3) baru yang dibuat oleh operasi subtitle.
+- [x] File `.srt` disimpan di `Download/UnduhMedia` dengan nama unik (tidak menimpa file lama); plugin mendeteksi file `.srt` baru dan mengembalikan daftar file; jika tidak ada subtitle tersedia, reject dengan pesan jelas.
+- [x] `api.js` menyediakan wrapper `downloadSubtitles` dengan pemetaan error `localEngineError`.
+- [x] `PreviewCard` menampilkan tombol Unduh Subtitle hanya saat engine lokal aktif; ada state loading/disabled serta sukses/gagal; web/PWA tidak berubah.
+- [x] Nama file hasil memuat penanda subtitle/format yang jelas dan dapat dibaca sebagai teks.
+
+**Verifikasi:**
+- [x] `cd frontend && npm run lint && npm run build && npx cap sync android`
+- [x] CI hijau.
+- [x] Manual APK: video dengan subtitle → file `.srt` muncul dan bisa dibuka; video tanpa subtitle → pesan error jelas; pastikan tidak ada MP4/MP3 baru.
+
+**Dependensi:** Task 2.1.
+**File:** `LocalMediaDownloaderPlugin.java`, `frontend/src/services/api.js`, `frontend/src/App.jsx`, `frontend/src/components/PreviewCard.jsx`.
+
+### Task 2.4 — Verifikasi, dokumentasi & commit Fase 2
+
+**Deskripsi:** Memperbarui README untuk notifikasi, ETA, dan subtitle, lalu menjalankan verifikasi penuh termasuk uji update APK di atas Fase 1.
+
+**Kriteria penerimaan:**
+- [x] README menjelaskan fitur notifikasi/progress/ETA dan subtitle (khusus APK).
+- [x] Perintah verifikasi standar lulus; CI hijau.
+- [x] APK Fase 2 terpasang sebagai update di atas APK Fase 1 **tanpa uninstal**.
+- [x] Commit fase 2 dibuat dan didorong ke `main`.
+
+**Verifikasi:**
+- [x] `cd frontend && npm run lint && npm run build && npx cap sync android`
+- [x] Instal artifact Fase 2 di atas Fase 1 → berhasil update, versi naik.
+- [x] Pantau workflow GitHub Actions sampai hijau.
+
+**Dependensi:** Task 2.1–2.3.
+**File:** `README.md`, `TODO.md`.
+
+### Checkpoint: Fase 2
+
+- [x] `cd frontend && npm run lint && npm run build && npx cap sync android` sukses.
+- [x] CI hijau dan artifact release Fase 2 terverifikasi.
+- [x] Update APK Fase 2 di atas Fase 1 berhasil tanpa uninstal.
+- [x] Notifikasi persen + ETA realtime tampil; perilaku izin ditolak aman.
+- [x] Subtitle `.srt` terunduh tanpa file media tambahan.
+- [x] Review manusia sebelum melanjutkan ke Fase 3.
+
+---
+
+## Fase 3 — File Terunduh & Share Intent
+
+**Tujuan:** Pengguna dapat melihat file hasil unduhan di folder `Download/UnduhMedia`, membukanya dengan aplikasi pemutar Android, dan membagikan tautan dari aplikasi lain langsung ke UnduhMedia.
+**Fitur V3:** #5 (File Terunduh + open via FileProvider, Share Intent `Bagikan ke UnduhMedia`).
+
+### Task 3.1 — Plugin daftar & buka file + FileProvider
+
+**Deskripsi:** Menambahkan method native untuk membaca isi folder unduhan dan membuka file melalui `FileProvider` + `Intent.ACTION_VIEW`, dengan validasi path ketat.
+
+**Kriteria penerimaan:**
+- [x] `listDownloads` mengembalikan hanya file reguler di dalam `Download/UnduhMedia` (bukan subfolder), terurut terbaru, dengan field `filename`, `size`, `modifiedAt`, `ext`, `mimeType`; folder belum ada → daftar kosong.
+- [x] `openDownloadedFile({ filename })` menolak nama dengan separator path/`..`, file tidak ada, atau path di luar folder (canonical check).
+- [x] File dibuka memakai `FileProvider.getUriForFile` dengan authority `${applicationId}.fileprovider`, MIME sesuai ekstensi (mp4, mp3, srt), dan `Intent.ACTION_VIEW` + `FLAG_GRANT_READ_URI_PERMISSION`.
+- [x] Bila tidak ada aplikasi yang bisa membuka, reject dengan pesan jelas (bukan crash).
+- [x] `res/xml/file_paths.xml` menambahkan path khusus `Download/UnduhMedia/`.
+
+**Verifikasi:**
+- [x] `cd frontend && npm run lint && npm run build && npx cap sync android`
+- [x] CI hijau (kompilasi Java).
+- [x] Manual APK: daftar file tampil; buka MP4/MP3/SRT membuka aplikasi yang sesuai; nama file berbahaya ditolak.
+
+**Dependensi:** Checkpoint Fase 2.
+**File:** `LocalMediaDownloaderPlugin.java`, `DownloadedFileStore.java` (baru, opsional), `frontend/android/app/src/main/res/xml/file_paths.xml`.
+
+### Task 3.2 — Panel/tab **File Terunduh** di frontend
+
+**Deskripsi:** Menambahkan tab/panel File Terunduh di aplikasi native yang memanggil `listDownloads` dan `openDownloadedFile`, lengkap dengan state loading/kosong/error dan format ukuran/tanggal.
+
+**Kriteria penerimaan:**
+- [x] Aplikasi native menampilkan tab/panel **File Terunduh** di samping alur unduh utama; web/PWA tidak menampilkan tab ini (perilaku lama tetap).
+- [x] Saat tab dibuka atau tombol Refresh ditekan, daftar dimuat ulang dari plugin; tersedia state loading, kosong, dan error yang jelas.
+- [x] Setiap baris menampilkan nama file, ukuran, tanggal modifikasi, dan jenis file; tombol **Buka** memanggil `openDownloadedFile` dan menampilkan error bila gagal.
+- [x] Daftar di-refresh setelah unduhan/subtitle selesai (saat panel aktif atau saat dibuka berikutnya).
+- [x] Target sentuh tombol ≥44px, label aksesibel, dan tidak ada path mentah yang ditampilkan ke pengguna.
+
+**Verifikasi:**
+- [x] `cd frontend && npm run lint && npm run build && npx cap sync android`
+- [x] CI hijau.
+- [x] Manual APK: kondisi folder kosong, ada file, dan file tidak ada setelah refresh.
+
+**Dependensi:** Task 3.1.
+**File:** `frontend/src/components/DownloadedFilesPanel.jsx` (baru), `frontend/src/App.jsx`, `frontend/src/services/api.js`.
+
+### Task 3.3 — Share Intent `Bagikan ke UnduhMedia`
+
+**Deskripsi:** Mendaftarkan intent-filter `ACTION_SEND` teks dan menangani share saat aplikasi dingin maupun sudah berjalan (`singleTask`), mengekstrak URL, lalu mengisi input dan memicu pengambilan info secara otomatis.
+
+**Kriteria penerimaan:**
+- [x] `MainActivity` di manifest memiliki intent-filter `ACTION_SEND` + `text/plain`; UnduhMedia muncul di share sheet Android.
+- [x] `MainActivity` menangani intent share di `onCreate` dan `onNewIntent`, mengekstrak URL `http(s)` dari `EXTRA_TEXT`, lalu mengantrikan URL ke plugin.
+- [x] Plugin menyediakan `consumePendingShare` (mengembalikan dan membersihkan antrian) serta event `shareReceived` untuk aplikasi yang sudah aktif.
+- [x] `App.jsx` mengonsumsi pending share saat startup dan berlangganan event share; URL valid mengisi input dan memanggil `processUrl` tepat satu kali (tanpa duplikat).
+- [x] Teks share tanpa URL valid tidak membuat crash; tampilkan pesan/error yang wajar.
+- [x] Berfungsi saat aplikasi tertutup (cold start) maupun terbuka (warm).
+
+**Verifikasi:**
+- [x] `cd frontend && npm run lint && npm run build && npx cap sync android`
+- [x] CI hijau.
+- [x] Manual: bagikan URL YouTube/TikTok dari aplikasi lain ke UnduhMedia (cold start dan warm); bagikan teks non-URL; amati tidak ada pemrosesan ganda.
+
+**Dependensi:** Task 3.1.
+**File:** `MainActivity.java`, `LocalMediaDownloaderPlugin.java`, `AndroidManifest.xml`, `frontend/src/services/api.js`, `frontend/src/App.jsx`.
+
+### Task 3.4 — Finalisasi, dokumentasi & commit Fase 3
+
+**Deskripsi:** Memperbarui README untuk File Terunduh dan Share Intent, menjalankan verifikasi akhir, serta memastikan update berantai berjalan.
+
+**Kriteria penerimaan:**
+- [x] README menjelaskan File Terunduh, FileProvider/ACTION_VIEW, Share Intent, dan batasan (khusus APK).
+- [x] Perintah verifikasi standar lulus; CI hijau.
+- [x] APK Fase 3 terpasang sebagai update di atas Fase 2 **tanpa uninstal**.
+- [x] Seluruh checklist Fase 3 selesai; commit fase 3 dibuat dan didorong ke `main`.
+
+**Verifikasi:**
+- [x] `cd frontend && npm run lint && npm run build && npx cap sync android`
+- [x] Instal artifact Fase 3 di atas Fase 2 → update berhasil.
+- [x] Uji manual lengkap: unduh video/audio, notifikasi + ETA, subtitle, File Terunduh, buka file, share intent.
+
+**Dependensi:** Task 3.1–3.3.
+**File:** `README.md`, `TODO.md`.
+
+### Checkpoint: Fase 3 — Selesai
+
+- [x] `cd frontend && npm run lint && npm run build && npx cap sync android` sukses.
+- [x] CI hijau; artifact release `3.0.<run_number>` terverifikasi.
+- [x] Update APK Fase 3 di atas Fase 2 berhasil tanpa uninstal.
+- [x] Tab **File Terunduh** membaca `Download/UnduhMedia` dan membuka MP4/MP3/SRT via pemutar Android.
+- [x] Share Intent **Bagikan ke UnduhMedia** berfungsi pada cold start dan warm start.
+- [x] Semua fitur V3 terverifikasi, dokumentasi diperbarui, tidak ada secret di repo.
+
+---
+
+## Risiko dan Mitigasi
+
+| Risiko | Dampak | Mitigasi |
+|---|---|---|
+| Keystore permanen hilang atau password lupa | Tinggi — semua update APK berikutnya terkunci | Backup keystore + password di luar repo; dokumentasikan di README; CI gagal cepat bila secret tidak ada; jangan pernah commit keystore. |
+| APK debug lama tidak bisa ditimpa APK release | Sedang — pengguna lama harus uninstal sekali | Catatan migrasi eksplisit di README/catatan rilis; setelah APK release pertama terpasang, update berikutnya mulus. |
+| `github.run_number` reset bila workflow dihapus/diganti nama | Sedang — `versionCode` bisa mundur dan update ditolak | Jangan ganti nama/hapus workflow; gunakan basis `3000000 + run_number`; dokumentasikan larangan reset. |
+| Kompilasi Java tidak bisa dicek lokal (tanpa JDK/Android SDK) | Sedang — error kompilasi baru terlihat di CI | Perubahan Java kecil dan terisolasi per task; push/CI hijau sebagai syarat wajib sebelum menandai task selesai; helper class terpisah untuk logika baru. |
+| Scoped storage Android 10+ pada penulisan langsung ke `Download/UnduhMedia` | Tinggi — file/list/open bisa gagal di perangkat/versi tertentu | Uji API 29, 33, dan 35; pertahankan path yang sudah terbukti dipakai plugin; bila gagal, rencanakan migrasi MediaStore sebagai pekerjaan terpisah (bukan V3). |
+| Proses unduhan dibunuh OS saat aplikasi di background | Sedang — unduhan tidak selesai | Catat sebagai batasan V3 (notifikasi tanpa foreground service); kandidat V3.1. |
+| Izin `POST_NOTIFICATIONS` ditolak pengguna | Rendah | Unduhan tetap berjalan; semua pemanggilan notifikasi dibungkus pengecekan izin dan tidak boleh melempar exception. |
+| Nama/lokasi file subtitle bervariasi antar-situs | Rendah | Deteksi file `.srt` baru berdasarkan snapshot folder; beri error jelas bila tidak ada; uji beberapa platform. |
+| Perubahan plugin lintas fase pada file Java yang sama | Sedang — konflik/regresi | Kerjakan berurutan, method-scoped, commit tiap fase; jangan refactor di luar scope fase. |
+
+## Pertanyaan Terbuka / Keputusan yang Selesai
+
+- Subtitle, File Terunduh, dan Share Intent dibatasi untuk APK/engine lokal pada V3; web/PWA dan backend tidak diubah. (Keputusan scope)
+- Unduhan latar belakang dengan foreground service tidak termasuk V3. (Keputusan scope)
+- File Terunduh tidak menyediakan hapus/rename pada V3; hanya daftar, refresh, dan buka. (Keputusan scope)

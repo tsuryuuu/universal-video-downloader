@@ -26,7 +26,7 @@ universal-video-downloader/
 │   ├── capacitor.config.json
 │   ├── vite.config.js              # Vite + PWA (manifest/service worker) + proxy /api
 │   └── package.json
-├── .github/workflows/build-apk.yml # Build APK debug otomatis (GitHub Actions)
+├── .github/workflows/build-apk.yml # Build APK release bertanda tangan otomatis (GitHub Actions)
 ├── Dockerfile                      # Multi-stage: Node build → Python + ffmpeg + yt-dlp
 ├── .dockerignore
 └── README.md
@@ -35,7 +35,7 @@ universal-video-downloader/
 ## Fitur Utama
 
 - **Deteksi Platform Otomatis**: Mengenali tautan YouTube, Instagram, Facebook, TikTok, dan X/Twitter secara real-time lengkap dengan ikon dan badge platform.
-- **Input Cepat & Responsif**: Kolom input URL besar di tengah dengan tombol **Tempel** (Clipboard API), **Bersihkan**, dan dukungan tekan `Enter`.
+- **Input Cepat & Responsif**: Kolom input URL besar di tengah dengan tombol **Tempel** (Clipboard native di APK, Clipboard API di web), **Bersihkan**, dan dukungan tekan `Enter`.
 - **Preview Card Lengkap**: Menampilkan thumbnail, judul, kreator/channel, durasi, jumlah tayangan, dan pilihan tab **Video (MP4)** maupun **Audio (MP3)**.
 - **Resolusi HD (MP4) + MP3**: Pilihan kualitas MP4 hingga resolusi yang tersedia (termasuk 1080p/720p/480p/360p; stream video+audio dipisah digabung otomatis oleh `ffmpeg`) dan audio MP3 (64–320 kbps).
 - **Streaming Langsung (Tanpa Penuh Disk)**: Endpoint `/api/download` mengalirkan media langsung ke browser (`Content-Disposition: attachment`) tanpa menumpuk file untuk streaming tunggal/audio. Untuk gabungan video+audio terpisah (mis. YouTube HD), `ffmpeg` menggabungkan sementara lalu file sementara dihapus otomatis setelah respons selesai (termasuk jika unduhan dibatalkan).
@@ -44,7 +44,7 @@ universal-video-downloader/
   - Validasi skema (`http`/`https`), pencegahan kredensial URL, larangan IP privat/localhost (anti-SSRF), dan allowlist domain platform media sosial.
   - Validasi ketat `format_id` serta pemisahan argumen `--` agar URL tidak pernah dianggap sebagai flag CLI.
   - Header CORS terkonfigurasi dan pesan error dalam bahasa Indonesia yang ramah pengguna.
-- **APK Android (Engine Lokal)**: Di APK Capacitor, unduhan diproses langsung di perangkat oleh plugin `LocalMediaDownloader` (`yt-dlp` + `ffmpeg`) dan disimpan ke folder **Download/UnduhMedia** (tanpa bergantung server). Nama file diberi label kualitas/format + kode unik agar file MP4 dan MP3 tidak saling menimpa.
+- **APK Android (Engine Lokal)**: Di APK Capacitor, unduhan diproses langsung di perangkat oleh plugin `LocalMediaDownloader` (`yt-dlp` + `ffmpeg`) tanpa bergantung server. File disimpan di folder aplikasi **`UnduhMedia`** (`Android/data/com.tsuryuuu.unduhmedia/files/Download/UnduhMedia`, bebas scoped storage), sedangkan file media MP4/MP3 juga diekspor ke **`Downloads/UnduhMedia`** melalui `MediaStore.Downloads` di Android 10+ agar muncul di galeri/file manager. Nama file diberi label kualitas/format + kode unik agar file MP4 dan MP3 tidak saling menimpa.
 - **Dark Mode, PWA & Mobile Friendly**: Tampilan bersih, mode terang/gelap (tersimpan di `localStorage`), responsif dari HP 375px ke desktop, dapat di-install sebagai PWA (manifest, service worker auto-update, ikon).
 
 ---
@@ -187,7 +187,11 @@ Frontend React Vite dapat dibungkus menjadi APK Android native menggunakan **Cap
 
 ### Fitur APK
 
-- **Engine lokal (tanpa server)**: di APK, `LocalMediaDownloaderPlugin.java` menjalankan yt-dlp+ffmpeg di perangkat. Hasil disimpan ke **`Download/UnduhMedia`** dengan nama `<judul> [720p]-<kode>.<ext>` / `[MP3]-<kode>.<ext>`; jika nama sudah ada ditambah `(1)`, `(2)`, dst. (tidak menimpa file lama).
+- **Engine lokal (tanpa server)**: di APK, `LocalMediaDownloaderPlugin.java` menjalankan yt-dlp+ffmpeg di perangkat. Hasil disimpan di folder aplikasi **`UnduhMedia`** (`Android/data/com.tsuryuuu.unduhmedia/files/Download/UnduhMedia`) dengan nama `<judul> [720p]-<kode>.<ext>` / `[MP3]-<kode>.<ext>`; jika nama sudah ada ditambah `(1)`, `(2)`, dst. (tidak menimpa file lama). File media MP4/MP3 juga diekspor ke **`Downloads/UnduhMedia`** lewat `MediaStore.Downloads` (Android 10+) agar terlihat di galeri/file manager.
+- **Progress + ETA realtime**: UI menampilkan progress bar persen dan sisa waktu (`mm:ss` / `jj:mm:ss`). Di Android, notifikasi status bar menampilkan persen + ETA dan diperbarui secara throttled, lalu berubah menjadi notifikasi final saat selesai/gagal. Izin `POST_NOTIFICATIONS` (Android 13+) diminta saat aplikasi dibuka; bila ditolak, unduhan tetap berjalan tanpa notifikasi.
+- **Subtitle (SRT)**: tab **Subtitle (SRT)** tersedia di engine lokal untuk memilih bahasa lalu mengunduh file `.srt` saja ke folder `UnduhMedia` milik aplikasi (`--write-subs --write-auto-subs --sub-format srt --skip-download`) tanpa membuat file media baru.
+- **File Terunduh**: tab **File Terunduh** (khusus APK) menampilkan file MP4/MP3/SRT di folder `UnduhMedia` milik aplikasi (`getExternalFilesDir`, bebas scoped storage Android 11–15) terurut terbaru lengkap dengan ukuran, tanggal modifikasi, dan jenis file. Mengetuk file membukanya dengan aplikasi pemutar/pembaca default Android melalui `FileProvider` (`${applicationId}.fileprovider`) + `Intent.ACTION_VIEW`; path traversal ditolak dan web/PWA tidak menampilkan tab ini. Fitur hapus/rename belum tersedia di V3.
+- **Share Intent**: bagikan tautan dari YouTube, Instagram, TikTok, atau X ke **UnduhMedia** melalui share sheet Android. Tautan `http(s)` diekstrak dari teks lalu langsung mengisi kolom input dan mengambil info video, baik saat aplikasi tertutup (cold start) maupun sudah berjalan (warm start). Teks tanpa URL valid menampilkan pesan yang jelas tanpa crash.
 - **Mode server (opsional/fallback web)**: tombol **Pengaturan Server** (ikon server di header) menyimpan URL backend (mis. `https://nama-space.hf.space`) di `localStorage`; default `VITE_API_BASE_URL` atau `/api`.
 - Di mode server pada aplikasi native, unduhan disimpan ke folder **Dokumen** (jika gagal: cache lalu dialog bagikan/simpan).
 - Backend mengizinkan origin WebView Capacitor: `http://localhost`, `https://localhost`, `capacitor://localhost`.
@@ -200,23 +204,54 @@ Workflow `.github/workflows/build-apk.yml` otomatis membangun APK di cloud setia
 2. Pilih workflow **Build Android APK**.
 3. Untuk build manual: klik **Run workflow** → pilih branch `main` → **Run workflow**.
 4. Tunggu hingga job selesai (ikon centang hijau).
-5. Pada halaman run tersebut, scroll ke bagian **Artifacts** → unduh **`unduhmedia-debug-apk`** (berisi `app-debug.apk`).
-6. Pindahkan/unduh file `.apk` ke HP, lalu instal (izinkan **Instal aplikasi tidak dikenal** bila diminta).
+5. Pada halaman run tersebut, scroll ke bagian **Artifacts** → unduh **`unduhmedia-release-apk`** (berisi `app-release.apk`).
+6. Pindahkan/unduh file `.apk` ke HP, lalu instal (izinkan **Instal aplikasi tidak dikenal** bila diminta; pada pemasangan pertama dari APK debug lama, **uninstal sekali** APK lama terlebih dahulu).
 7. Buka aplikasi **UnduhMedia**, ketuk ikon **Server** di pojok kanan atas, masukkan URL backend cloud Anda, lalu simpan.
+
+### Signing Release, Auto-Versioning & Migrasi
+
+APK release ditandatangani dengan keystore permanen agar versi baru dapat menimpa versi lama tanpa uninstal. Versi diisi otomatis oleh CI: `versionName = 3.0.<run_number>`, `versionCode = 3000000 + <run_number>` (fallback build lokal `3.0.0` / `3000000`).
+
+Atur 4 repository secrets di GitHub (`Settings → Secrets and variables → Actions`):
+
+| Secret | Isi |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | Isi file keystore `.jks` yang di-encode base64 (`base64 -w0 release.jks`) |
+| `ANDROID_KEYSTORE_PASSWORD` | Password keystore |
+| `ANDROID_KEY_ALIAS` | Alias key di keystore |
+| `ANDROID_KEY_PASSWORD` | Password key |
+
+Workflow memvalidasi keempat secret, mendekode keystore hanya ke `$RUNNER_TEMP`, dan membangun `assembleRelease`. Build release tanpa kredensial akan gagal dengan pesan jelas.
+
+> **Penting:** Backup file keystore dan semua password di tempat aman di luar repo (mis. password manager). Jika keystore/password hilang, semua update APK berikutnya tidak bisa ditandatangani dengan identitas yang sama sehingga pengguna harus uninstal lalu memasang ulang. Jangan pernah meng-commit `*.jks`, `*.keystore`, atau `keystore.properties`.
+
+**Migrasi dari APK debug lama:** APK debug ditandatangani debug keystore yang berbeda, sehingga APK release pertama tidak bisa menimpanya. Uninstal sekali APK debug lama, pasang APK release, lalu update antarrilis berikutnya berjalan normal tanpa uninstal.
 
 ### Build APK Lokal (Opsional)
 
-Membutuhkan JDK 17 dan Android SDK (mis. via `sudo pacman -S jdk17-openjdk android-sdk` di Arch Linux):
+Membutuhkan Java 21 (JDK 21) dan Android SDK (mis. via `sudo pacman -S jdk21-openjdk android-sdk` di Arch Linux). Untuk build release lokal, siapkan `frontend/android/keystore.properties` (diabaikan Git):
+
+```properties
+storeFile=/path/keystore/release.jks
+storePassword=...
+keyAlias=...
+keyPassword=...
+```
+
+`storeFile` relatif terhadap folder `frontend/android/` atau gunakan path absolut. Alternatifnya set environment variable `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`, serta opsional `VERSION_NAME` dan `VERSION_CODE`.
 
 ```bash
 cd frontend
 npm install
+npm run lint
 npm run build
 npx cap sync android
 cd android
-./gradlew assembleDebug
-# Hasil: app/build/outputs/apk/debug/app-debug.apk
+./gradlew assembleRelease
+# Hasil: app/build/outputs/apk/release/app-release.apk
 ```
+
+Untuk verifikasi cepat tanpa signing, build debug tetap tersedia lewat `./gradlew assembleDebug` (bukan untuk rilis).
 
 ---
 
@@ -299,5 +334,5 @@ pytest -v
 | Akun privat / konten dibatasi usia | Konten privat/login-only tidak bisa diakses tanpa izin/cookies pemilik. |
 | Error CORS di browser | Mode 1 server tidak butuh CORS. Untuk split-host, set `CORS_ORIGINS`/`CORS_ORIGIN_REGEX` di `backend/.env` (default mengizinkan localhost & LAN `192.168.*`/`10.*`/`172.16-31.*`). |
 | MP4 HD lambat / butuh waktu gabung | YouTube memisah stream video HD dan audio; `ffmpeg` menggabungkan agar gambar+suara sinkron. |
-| Unduhan APK tidak muncul / tertimpa | File disimpan di `Download/UnduhMedia` dengan nama berlabel kualitas/format + kode unik; jika nama sama tetap ada, ditambah `(1)`, `(2)`, dst. |
+| Unduhan APK tidak muncul / tertimpa | File disimpan di folder aplikasi `UnduhMedia` dengan nama berlabel kualitas/format + kode unik; jika nama sama tetap ada, ditambah `(1)`, `(2)`, dst. File media MP4/MP3 juga diekspor ke `Downloads/UnduhMedia` via MediaStore di Android 10+; subtitle `.srt` hanya ada di folder aplikasi (tab **File Terunduh**). |
 | Catatan Legal | Gunakan hanya untuk konten milik sendiri, berlisensi bebas, atau yang punya izin pemilik hak cipta sesuai ketentuan platform. |

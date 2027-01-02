@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { Clipboard } from '@capacitor/clipboard';
+import { Capacitor } from '@capacitor/core';
 import { ArrowRight, ClipboardPaste, Loader2, X } from 'lucide-react';
 import PlatformIcon from './PlatformIcon.jsx';
 import { SUPPORTED_PLATFORMS } from '../utils/platform.js';
@@ -15,14 +17,17 @@ export default function UrlInputCard({
   const [pasteBusy, setPasteBusy] = useState(false);
 
   const handlePaste = async () => {
-    if (!navigator.clipboard || typeof navigator.clipboard.readText !== 'function') {
-      onPasteNotice?.('Browser tidak mengizinkan akses clipboard otomatis. Gunakan Ctrl+V atau tempel manual.');
-      return;
-    }
-
     setPasteBusy(true);
     try {
-      const text = await navigator.clipboard.readText();
+      let text;
+      if (Capacitor.isNativePlatform()) {
+        ({ value: text } = await Clipboard.read());
+      } else if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
+        text = await navigator.clipboard.readText();
+      } else {
+        onPasteNotice?.('Browser tidak mengizinkan akses clipboard otomatis. Gunakan Ctrl+V atau tempel manual.');
+        return;
+      }
       if (text && text.trim()) {
         onUrlChange(text.trim());
         onPasteNotice?.(null);

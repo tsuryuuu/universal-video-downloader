@@ -1,8 +1,14 @@
 package com.tsuryuuu.unduhmedia;
 
+import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
+import android.content.Intent;
 import android.media.MediaScannerConnection;
-import android.os.Environment;
+import android.net.Uri;
+import android.util.Log;
+
+import androidx.core.content.FileProvider;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -16,13 +22,19 @@ import org.json.JSONObject;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import com.yausername.ffmpeg.FFmpeg;
 import com.yausername.youtubedl_android.YoutubeDL;
@@ -35,6 +47,8 @@ import com.yausername.youtubedl_android.YoutubeDLResponse;
  */
 @CapacitorPlugin(name = "LocalMediaDownloader")
 public class LocalMediaDownloaderPlugin extends Plugin {
+
+    private static final String TAG = "LocalMediaDownloader";
 
     private static final Object[][] VIDEO_TIERS = {
         {2160, "2160p (4K)"},
@@ -58,9 +72,174 @@ public class LocalMediaDownloaderPlugin extends Plugin {
         "Hemat Ukuran",
     };
 
+    private static final Pattern SHARED_URL_PATTERN = Pattern.compile("https?://[^\\s<>\"']+", Pattern.CASE_INSENSITIVE);
+    private static final Object SHARE_MONITOR = new Object();
+    private static volatile LocalMediaDownloaderPlugin activeInstance;
+    private static String pendingSharedText;
+
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final AtomicBoolean engineReady = new AtomicBoolean(false);
     private final Object engineLock = new Object();
+
+    @Override
+    public void load() {
+        activeInstance = this;
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        unload();
+        super.handleOnDestroy();
+    }
+
+    void unload() {
+        if (activeInstance == this) {
+            activeInstance = null;
+        }
+    }
+
+    /** Mengantrikan teks share untuk diambil frontend saat cold start. */
+    static void queueSharedText(String text) {
+        synchronized (SHARE_MONITOR) {
+            pendingSharedText = text;
+        }
+    }
+
+    /** Mengirim teks share ke aplikasi yang sudah berjalan (warm start). */
+    static void dispatchSharedText(String text) {
+        LocalMediaDownloaderPlugin instance = activeInstance;
+        String url = extractSharedUrl(text);
+        queueSharedText(text);
+        if (instance == null) {
+            return;
+        }
+        JSObject data = new JSObject();
+        data.put("url", url == null ? JSONObject.NULL : url);
+        instance.notifyListeners("shareReceived", data);
+    }
+
+    static String extractSharedUrl(String text) {
+        if (text == null) {
+            return null;
+        }
+        Matcher matcher = SHARED_URL_PATTERN.matcher(text);
+        while (matcher.find()) {
+            String candidate = matcher.group();
+            while (!candidate.isEmpty() && ".,;:!?)]}'\"".indexOf(candidate.charAt(candidate.length() - 1)) >= 0) {
+                candidate = candidate.substring(0, candidate.length() - 1);
+            }
+            if (candidate.isEmpty()) {
+                continue;
+            }
+            Uri uri = Uri.parse(candidate);
+            String scheme = uri.getScheme();
+            String host = uri.getHost();
+            if (scheme != null
+                && (scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))
+                && host != null
+                && !host.isEmpty()) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    @PluginMethod
+    public void consumePendingShare(PluginCall call) {
+        String text;
+        synchronized (SHARE_MONITOR) {
+            text = pendingSharedText;
+            pendingSharedText = null;
+        }
+        JSObject result = new JSObject();
+        if (text == null) {
+            result.put("hasPending", false);
+            result.put("url", JSONObject.NULL);
+        } else {
+            String url = extractSharedUrl(text);
+            result.put("hasPending", true);
+            result.put("url", url == null ? JSONObject.NULL : url);
+        }
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void listDownloads(PluginCall call) {
+        try {
+            File dir = DownloadedFileStore.getDownloadDirIfExists(getContext());
+            JSONArray entries = new JSONArray();
+            if (dir != null) {
+                File[] children = dir.listFiles();
+                if (children == null) {
+                    Log.w(TAG, "Gagal membaca isi folder unduhan: " + dir.getAbsolutePath());
+                } else {
+                    List<File> files = new ArrayList<>();
+                    for (File child : children) {
+                        if (child.isFile()) {
+                            files.add(child);
+                        }
+                    }
+                    files.sort((a, b) -> {
+                        int byDate = Long.compare(b.lastModified(), a.lastModified());
+                        return byDate != 0 ? byDate : a.getName().compareToIgnoreCase(b.getName());
+                    });
+                    for (File file : files) {
+                        String filename = file.getName();
+                        String ext = DownloadedFileStore.extensionOf(filename);
+                        JSONObject entry = new JSONObject();
+                        entry.put("filename", filename);
+                        entry.put("size", file.length());
+                        entry.put("modifiedAt", file.lastModified());
+                        entry.put("ext", ext);
+                        entry.put("mimeType", DownloadedFileStore.mimeTypeFor(ext, filename));
+                        entries.put(entry);
+                    }
+                }
+            }
+            JSObject result = new JSObject();
+            result.put("files", entries);
+            result.put("dir", "Download/UnduhMedia");
+            call.resolve(result);
+        } catch (Exception e) {
+            Log.w(TAG, "Gagal membaca daftar file unduhan.", e);
+            call.reject("Gagal membaca daftar file unduhan.");
+        }
+    }
+
+    @PluginMethod
+    public void openDownloadedFile(PluginCall call) {
+        final String filename = call.getString("filename");
+        try {
+            File file = DownloadedFileStore.resolveDownloadFile(getContext(), filename);
+            Activity activity = getActivity();
+            if (activity == null) {
+                call.reject("Tidak dapat membuka file saat ini.");
+                return;
+            }
+            String ext = DownloadedFileStore.extensionOf(file.getName());
+            Uri uri = FileProvider.getUriForFile(
+                getContext(),
+                getContext().getPackageName() + ".fileprovider",
+                file
+            );
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setDataAndType(uri, DownloadedFileStore.mimeTypeFor(ext, file.getName()));
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            try {
+                activity.startActivity(intent);
+            } catch (ActivityNotFoundException e) {
+                call.reject("Tidak ada aplikasi yang dapat membuka file ini.");
+                return;
+            }
+            JSObject result = new JSObject();
+            result.put("filename", file.getName());
+            result.put("opened", true);
+            call.resolve(result);
+        } catch (Exception e) {
+            String message = e.getMessage();
+            call.reject(message == null || message.trim().isEmpty() ? "Gagal membuka file." : message);
+        }
+    }
 
     private void ensureEngineInitialized() throws Exception {
         synchronized (engineLock) {
@@ -139,9 +318,10 @@ public class LocalMediaDownloaderPlugin extends Plugin {
         }
         executor.execute(() -> {
             File outputFile = null;
+            DownloadNotificationHelper notifications = new DownloadNotificationHelper(getContext());
             try {
                 ensureEngineInitialized();
-                File downloadDir = getDownloadDir();
+                File downloadDir = DownloadedFileStore.getOrCreateDownloadDir(getContext());
                 String safeName = sanitizeFilename(requestedFilename);
                 boolean isAudio = audioOnly || (formatId != null && formatId.startsWith("mp3-"));
                 String label = isAudio ? "MP3" : resolveFormatLabel(formatId);
@@ -178,10 +358,11 @@ public class LocalMediaDownloaderPlugin extends Plugin {
                     request.addOption("--remux-video", "mp4");
                 }
 
+                notifications.start();
                 for (int attempt = 0; ; attempt++) {
                     String processId = "unduhmedia-" + System.currentTimeMillis() + "-" + attempt;
                     try {
-                        executeDownload(request, processId, formatId);
+                        executeDownload(request, processId, formatId, notifications);
                         break;
                     } catch (Exception firstError) {
                         if (attempt == 0 && isYoutubeUrl(url) && isHttp403(firstError)) {
@@ -197,7 +378,9 @@ public class LocalMediaDownloaderPlugin extends Plugin {
                     outputFile = findNewestFile(downloadDir);
                 }
                 if (outputFile == null || !outputFile.exists()) {
-                    call.reject("File hasil unduhan tidak ditemukan di penyimpanan.");
+                    String missingMessage = "File hasil unduhan tidak ditemukan di penyimpanan.";
+                    notifications.showError(missingMessage);
+                    call.reject(missingMessage);
                     return;
                 }
 
@@ -207,6 +390,11 @@ public class LocalMediaDownloaderPlugin extends Plugin {
                     null,
                     null
                 );
+                DownloadedFileStore.exportMediaToDownloads(
+                    getContext().getApplicationContext(),
+                    outputFile
+                );
+                notifications.showSuccess(outputFile.getName());
 
                 JSObject result = new JSObject();
                 result.put("filename", outputFile.getName());
@@ -223,32 +411,167 @@ public class LocalMediaDownloaderPlugin extends Plugin {
                         null
                     );
                 }
-                call.reject(classifyError(e));
+                String message = classifyError(e);
+                notifications.showError(message);
+                call.reject(message);
             }
         });
     }
 
-    private void executeDownload(YoutubeDLRequest request, String processId, String formatId) throws Exception {
+    private void executeDownload(
+        YoutubeDLRequest request,
+        String processId,
+        String formatId,
+        DownloadNotificationHelper notifications
+    ) throws Exception {
         YoutubeDL.getInstance().execute(request, processId, new kotlin.jvm.functions.Function3<Float, Long, String, kotlin.Unit>() {
             @Override
             public kotlin.Unit invoke(Float progress, Long etaInSeconds, String id) {
+                float rawProgress = progress == null ? 0f : progress;
+                int normalizedProgress = Math.max(0, Math.min(100, Math.round(rawProgress)));
+                Long eta = (etaInSeconds != null && etaInSeconds >= 0) ? etaInSeconds : null;
+
                 JSObject data = new JSObject();
-                data.put("progress", progress);
-                data.put("eta", etaInSeconds);
+                data.put("progress", normalizedProgress);
+                data.put("eta", eta == null ? JSONObject.NULL : eta.doubleValue());
                 data.put("formatId", formatId);
                 notifyListeners("downloadProgress", data);
+                notifications.updateProgress(normalizedProgress, eta);
                 return kotlin.Unit.INSTANCE;
             }
         });
     }
 
-    private File getDownloadDir() throws Exception {
-        File base = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
-        File dir = new File(base, "UnduhMedia");
-        if (!dir.exists() && !dir.mkdirs()) {
-            throw new Exception("Gagal membuat folder unduhan di penyimpanan.");
+    @PluginMethod
+    public void downloadSubtitle(PluginCall call) {
+        final String url = call.getString("url");
+        final String language = call.getString("language");
+        final String requestedFilename = call.getString("filename");
+        if (url == null || url.trim().isEmpty()) {
+            call.reject("URL tidak boleh kosong.");
+            return;
         }
-        return dir;
+        if (language != null && !language.trim().isEmpty() && !language.trim().matches("[A-Za-z0-9_-]{1,20}")) {
+            call.reject("Bahasa subtitle tidak valid.");
+            return;
+        }
+        executor.execute(() -> {
+            try {
+                ensureEngineInitialized();
+                File downloadDir = DownloadedFileStore.getOrCreateDownloadDir(getContext());
+                Set<String> existingSrt = listSrtNames(downloadDir);
+
+                String safeName = sanitizeFilename(requestedFilename);
+                String baseName = stripExtension(safeName);
+                String finalBase = baseName + " [Subtitle]";
+                int counter = 1;
+                while (hasFileWithPrefix(downloadDir, finalBase + ".")) {
+                    finalBase = baseName + " [Subtitle] (" + counter + ")";
+                    counter++;
+                }
+
+                String outputTemplate = new File(downloadDir, finalBase.replace("%", "%%") + ".%(ext)s")
+                    .getAbsolutePath();
+                YoutubeDLRequest request = new YoutubeDLRequest(url.trim());
+                request.addOption("-o", outputTemplate);
+                request.addOption("--no-playlist");
+                request.addOption("--write-subs");
+                request.addOption("--write-auto-subs");
+                request.addOption("--sub-format", "srt");
+                request.addOption("--convert-subs", "srt");
+                request.addOption("--skip-download");
+                applyBypassOptions(request);
+                if (language != null && !language.trim().isEmpty()) {
+                    request.addOption("--sub-langs", language.trim());
+                }
+
+                try {
+                    YoutubeDL.getInstance().execute(request, "unduhmedia-subs-" + System.currentTimeMillis());
+                } catch (Exception firstError) {
+                    if (isYoutubeUrl(url) && isHttp403(firstError)) {
+                        request.addOption("--extractor-args", "youtube:player_client=android,web_safari");
+                        YoutubeDL.getInstance().execute(request, "unduhmedia-subs-retry-" + System.currentTimeMillis());
+                    } else {
+                        throw firstError;
+                    }
+                }
+
+                List<File> subtitleFiles = findNewSubtitleFiles(downloadDir, existingSrt, finalBase);
+                if (subtitleFiles.isEmpty()) {
+                    call.reject("Subtitle tidak tersedia untuk video ini.");
+                    return;
+                }
+
+                JSONArray filesPayload = new JSONArray();
+                String[] paths = new String[subtitleFiles.size()];
+                for (int i = 0; i < subtitleFiles.size(); i++) {
+                    File file = subtitleFiles.get(i);
+                    paths[i] = file.getAbsolutePath();
+                    JSONObject entry = new JSONObject();
+                    entry.put("filename", file.getName());
+                    entry.put("path", file.getAbsolutePath());
+                    entry.put("size", file.length());
+                    filesPayload.put(entry);
+                }
+                MediaScannerConnection.scanFile(
+                    getContext().getApplicationContext(),
+                    paths,
+                    null,
+                    null
+                );
+
+                JSObject result = new JSObject();
+                result.put("filename", subtitleFiles.get(0).getName());
+                result.put("files", filesPayload);
+                result.put("dir", "Download/UnduhMedia");
+                call.resolve(result);
+            } catch (Exception e) {
+                call.reject(classifyError(e));
+            }
+        });
+    }
+
+    private static Set<String> listSrtNames(File dir) {
+        Set<String> names = new HashSet<>();
+        File[] files = dir.listFiles();
+        if (files != null) {
+            for (File file : files) {
+                if (file.isFile() && file.getName().toLowerCase().endsWith(".srt")) {
+                    names.add(file.getName());
+                }
+            }
+        }
+        return names;
+    }
+
+    private static boolean hasFileWithPrefix(File dir, String prefix) {
+        File[] files = dir.listFiles();
+        if (files != null) {
+            for (File file : files) {
+                if (file.isFile() && file.getName().startsWith(prefix)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static List<File> findNewSubtitleFiles(File dir, Set<String> existingSrt, String finalBase) {
+        List<File> result = new ArrayList<>();
+        File[] files = dir.listFiles();
+        if (files != null) {
+            for (File file : files) {
+                String name = file.getName();
+                if (!file.isFile() || !name.toLowerCase().endsWith(".srt") || existingSrt.contains(name)) {
+                    continue;
+                }
+                if (name.startsWith(finalBase + ".")) {
+                    result.add(file);
+                }
+            }
+        }
+        result.sort(Comparator.comparing(File::getName));
+        return result;
     }
 
     private static String sanitizeFilename(String filename) {
@@ -387,8 +710,43 @@ public class LocalMediaDownloaderPlugin extends Plugin {
         List<Map<String, Object>> rawFormats = extractRawFormats(info.get("formats"));
         JSONArray options = buildFormatOptions(rawFormats, duration);
         payload.put("formats", options);
+        payload.put("subtitles", buildSubtitleOptions(info));
 
         return payload;
+    }
+
+    private static JSONArray buildSubtitleOptions(Map<String, Object> info) throws Exception {
+        Map<String, Boolean> languages = new LinkedHashMap<>();
+        collectCaptionLanguages(info.get("subtitles"), languages, false);
+        collectCaptionLanguages(info.get("automatic_captions"), languages, true);
+
+        List<String> codes = new ArrayList<>(languages.keySet());
+        Collections.sort(codes);
+        JSONArray options = new JSONArray();
+        for (String code : codes) {
+            JSONObject option = new JSONObject();
+            option.put("code", code);
+            option.put("label", code);
+            option.put("auto", Boolean.TRUE.equals(languages.get(code)));
+            options.put(option);
+        }
+        return options;
+    }
+
+    private static void collectCaptionLanguages(Object raw, Map<String, Boolean> out, boolean auto) {
+        if (!(raw instanceof Map)) {
+            return;
+        }
+        for (Object keyObj : ((Map<?, ?>) raw).keySet()) {
+            if (!(keyObj instanceof String)) {
+                continue;
+            }
+            String code = ((String) keyObj).trim();
+            if (code.isEmpty() || out.containsKey(code)) {
+                continue;
+            }
+            out.put(code, auto);
+        }
     }
 
     @SuppressWarnings("unchecked")
