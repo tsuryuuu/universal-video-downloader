@@ -7,6 +7,7 @@ import {
   ExternalLink,
   Eye,
   Film,
+  ListPlus,
   Loader2,
   Music,
   User,
@@ -23,6 +24,7 @@ import {
 export default function PreviewCard({
   media,
   localEngine,
+  queueBusy = false,
   downloadingFormatId,
   downloadProgress,
   downloadSuccess,
@@ -30,6 +32,7 @@ export default function PreviewCard({
   subtitleSuccess,
   subtitleError,
   onDownload,
+  onAddToQueue,
   onDownloadSubtitle,
 }) {
   const [activeTab, setActiveTab] = useState('video');
@@ -353,30 +356,52 @@ export default function PreviewCard({
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      disabled={isDownloading || isOtherDownloading || isUnavailable}
-                      onClick={() => onDownload(fmt)}
-                      className={`inline-flex h-11 w-full shrink-0 items-center justify-center gap-1.5 rounded-lg px-4 text-xs font-semibold transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/30 sm:h-9 sm:w-auto ${
-                        fmt.recommended
-                          ? 'bg-blue-600 text-white hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-400'
-                          : 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700'
-                      } disabled:cursor-not-allowed disabled:opacity-50`}
-                    >
-                      {isDownloading ? (
-                        <>
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          <span>
-                            {activeProgress !== null ? `Mengunduh ${activeProgress}%` : 'Mengunduh...'}
-                          </span>
-                        </>
-                      ) : (
-                        <>
-                          <Download className="h-3.5 w-3.5" />
-                          <span>{isUnavailable ? 'Perlu FFmpeg' : 'Unduh'}</span>
-                        </>
+                    <div className="flex w-full shrink-0 flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+                      <button
+                        type="button"
+                        disabled={
+                          isDownloading || isOtherDownloading || isUnavailable || queueBusy
+                        }
+                        title={
+                          queueBusy
+                            ? 'Selesaikan atau batalkan antrian terlebih dahulu'
+                            : undefined
+                        }
+                        onClick={() => onDownload(fmt)}
+                        className={`inline-flex h-11 w-full shrink-0 items-center justify-center gap-1.5 rounded-lg px-4 text-xs font-semibold transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/30 sm:w-auto ${
+                          fmt.recommended
+                            ? 'bg-blue-600 text-white hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-400'
+                            : 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700'
+                        } disabled:cursor-not-allowed disabled:opacity-50`}
+                      >
+                        {isDownloading ? (
+                          <>
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            <span>
+                              {activeProgress !== null ? `Mengunduh ${activeProgress}%` : 'Mengunduh...'}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <Download className="h-3.5 w-3.5" />
+                            <span>{isUnavailable ? 'Perlu FFmpeg' : 'Unduh'}</span>
+                          </>
+                        )}
+                      </button>
+
+                      {onAddToQueue && (
+                        <button
+                          type="button"
+                          disabled={mediaBusy || isUnavailable}
+                          onClick={() => onAddToQueue(fmt)}
+                          aria-label={`Tambahkan ${fmt.quality} ke antrian unduhan`}
+                          className="inline-flex h-11 w-full shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-800 transition-all hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/30 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+                        >
+                          <ListPlus className="h-3.5 w-3.5" />
+                          <span>Antrikan</span>
+                        </button>
                       )}
-                    </button>
+                    </div>
 
                     {isDownloading && (
                       <div className="w-full">

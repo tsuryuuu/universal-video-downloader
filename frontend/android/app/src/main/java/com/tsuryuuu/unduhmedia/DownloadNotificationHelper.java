@@ -139,6 +139,15 @@ final class DownloadNotificationHelper {
         post(builder);
     }
 
+    void showCanceled() {
+        NotificationCompat.Builder builder = baseBuilder()
+            .setContentTitle("Unduhan dibatalkan")
+            .setContentText("Unduhan dibatalkan oleh pengguna.")
+            .setOngoing(false)
+            .setAutoCancel(true);
+        post(builder);
+    }
+
     void showError(String message) {
         String text = message == null ? "Unduhan gagal." : message;
         if (text.length() > 180) {

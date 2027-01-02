@@ -84,9 +84,47 @@ export async function addDownloadProgressListener(callback) {
 function localEngineError(err, fallbackMessage) {
   const message = err?.message || err?.errorMessage || fallbackMessage;
   const error = new Error(message);
-  error.hint = err?.hint || 'Periksa koneksi internet dan pastikan tautan bersifat publik, lalu coba lagi.';
-  error.code = 'LOCAL_ENGINE_ERROR';
+  const canceled = err?.code === 'CANCELED' || /dibatalkan/i.test(message);
+  error.hint = canceled
+    ? 'Tekan Coba lagi untuk melanjutkan unduhan.'
+    : err?.hint || 'Periksa koneksi internet dan pastikan tautan bersifat publik, lalu coba lagi.';
+  error.code = canceled ? 'CANCELED' : 'LOCAL_ENGINE_ERROR';
   return error;
+}
+
+let activeDownloadAbortController = null;
+
+function isAbortError(err) {
+  return err?.name === 'AbortError';
+}
+
+function canceledDownloadError() {
+  const error = new Error('Unduhan dibatalkan.');
+  error.hint = 'Tekan Coba lagi untuk melanjutkan unduhan.';
+  error.code = 'CANCELED';
+  return error;
+}
+
+/**
+ * Membatalkan unduhan media yang sedang berjalan.
+ * Engine lokal memakai destroyProcessById di plugin; mode server membatalkan fetch aktif.
+ */
+export async function cancelActiveDownload() {
+  if (isLocalEngineActive()) {
+    try {
+      const result = await LocalMediaDownloader.cancelDownload();
+      return Boolean(result?.canceled);
+    } catch (err) {
+      console.warn('Gagal membatalkan unduhan lokal:', err);
+      return false;
+    }
+  }
+  if (activeDownloadAbortController) {
+    activeDownloadAbortController.abort();
+    activeDownloadAbortController = null;
+    return true;
+  }
+  return false;
 }
 
 function nativeStorageError(err, fallbackMessage) {
@@ -380,11 +418,14 @@ async function saveBlobToDevice(blob, filename) {
   }
 }
 
-async function triggerNativeDownload(downloadEndpoint, fallbackName) {
+async function triggerNativeDownload(downloadEndpoint, fallbackName, signal) {
   let response;
   try {
-    response = await fetch(downloadEndpoint, { method: 'GET' });
-  } catch {
+    response = await fetch(downloadEndpoint, { method: 'GET', signal });
+  } catch (err) {
+    if (isAbortError(err)) {
+      throw canceledDownloadError();
+    }
     const networkError = new Error('Koneksi ke server unduhan terputus.');
     networkError.hint = networkErrorHint();
     networkError.code = 'NETWORK_ERROR';
@@ -400,7 +441,15 @@ async function triggerNativeDownload(downloadEndpoint, fallbackName) {
   }
 
   const filename = resolveFilenameFromHeaders(response.headers, fallbackName);
-  const blob = await response.blob();
+  let blob;
+  try {
+    blob = await response.blob();
+  } catch (err) {
+    if (isAbortError(err)) {
+      throw canceledDownloadError();
+    }
+    throw err;
+  }
   const { location } = await saveBlobToDevice(blob, filename);
   return { filename, size: blob.size, location };
 }
@@ -413,7 +462,7 @@ async function triggerNativeDownload(downloadEndpoint, fallbackName) {
  * Fallback: bila HEAD gagal/tidak tersedia (network error, 4xx, 5xx), lanjut ke
  * GET penuh + blob — status sukses/gagal ditentukan dari respons GET, bukan HEAD.
  */
-export async function triggerStreamDownload(url, formatId, fallbackName = 'media.mp4', _onProgress = null) {
+export async function triggerStreamDownload(url, formatId, fallbackName = 'media.mp4') {
   if (isLocalEngineActive()) {
     try {
       const audioOnly = /^mp3-/i.test(formatId || '');
@@ -434,47 +483,69 @@ export async function triggerStreamDownload(url, formatId, fallbackName = 'media
   }
 
   const downloadEndpoint = buildDownloadUrl(url, formatId);
+  const controller = new AbortController();
+  activeDownloadAbortController = controller;
 
-  if (isNativeApp()) {
-    return triggerNativeDownload(downloadEndpoint, fallbackName);
-  }
-
-  let headResponse;
   try {
-    headResponse = await fetch(downloadEndpoint, { method: 'HEAD' });
-  } catch {
-    headResponse = null;
+    if (isNativeApp()) {
+      return await triggerNativeDownload(downloadEndpoint, fallbackName, controller.signal);
+    }
+
+    let headResponse;
+    try {
+      headResponse = await fetch(downloadEndpoint, { method: 'HEAD', signal: controller.signal });
+    } catch (err) {
+      if (isAbortError(err)) {
+        throw canceledDownloadError();
+      }
+      headResponse = null;
+    }
+
+    if (headResponse && headResponse.ok) {
+      const filename = resolveFilenameFromHeaders(headResponse.headers, fallbackName);
+      triggerAnchorDownload(downloadEndpoint, filename);
+      return { filename, size: null };
+    }
+
+    let response;
+    try {
+      response = await fetch(downloadEndpoint, { method: 'GET', signal: controller.signal });
+    } catch (err) {
+      if (isAbortError(err)) {
+        throw canceledDownloadError();
+      }
+      const networkError = new Error('Koneksi ke server unduhan terputus.');
+      networkError.hint = networkErrorHint();
+      networkError.code = 'NETWORK_ERROR';
+      throw networkError;
+    }
+
+    if (!response.ok) {
+      const parsed = await parseErrorResponse(response);
+      const apiError = new Error(parsed.message);
+      apiError.hint = parsed.hint;
+      apiError.code = parsed.code;
+      throw apiError;
+    }
+
+    const filename = resolveFilenameFromHeaders(response.headers, fallbackName);
+    let blob;
+    try {
+      blob = await response.blob();
+    } catch (err) {
+      if (isAbortError(err)) {
+        throw canceledDownloadError();
+      }
+      throw err;
+    }
+    const objectUrl = window.URL.createObjectURL(blob);
+    triggerAnchorDownload(objectUrl, filename);
+    setTimeout(() => window.URL.revokeObjectURL(objectUrl), 10000);
+
+    return { filename, size: blob.size };
+  } finally {
+    if (activeDownloadAbortController === controller) {
+      activeDownloadAbortController = null;
+    }
   }
-
-  if (headResponse && headResponse.ok) {
-    const filename = resolveFilenameFromHeaders(headResponse.headers, fallbackName);
-    triggerAnchorDownload(downloadEndpoint, filename);
-    return { filename, size: null };
-  }
-
-  let response;
-  try {
-    response = await fetch(downloadEndpoint, { method: 'GET' });
-  } catch {
-    const networkError = new Error('Koneksi ke server unduhan terputus.');
-    networkError.hint = networkErrorHint();
-    networkError.code = 'NETWORK_ERROR';
-    throw networkError;
-  }
-
-  if (!response.ok) {
-    const parsed = await parseErrorResponse(response);
-    const apiError = new Error(parsed.message);
-    apiError.hint = parsed.hint;
-    apiError.code = parsed.code;
-    throw apiError;
-  }
-
-  const filename = resolveFilenameFromHeaders(response.headers, fallbackName);
-  const blob = await response.blob();
-  const objectUrl = window.URL.createObjectURL(blob);
-  triggerAnchorDownload(objectUrl, filename);
-  setTimeout(() => window.URL.revokeObjectURL(objectUrl), 10000);
-
-  return { filename, size: blob.size };
 }

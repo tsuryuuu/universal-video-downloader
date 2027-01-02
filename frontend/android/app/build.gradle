@@ -26,8 +26,8 @@ def buildingRelease = tasksRequested.any { String task ->
 if (buildingRelease && !hasReleaseSigning) {
     throw new GradleException('Kredensial signing release tidak ditemukan. Isi frontend/android/keystore.properties atau set ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD.')
 }
-def appVersionName = System.getenv('VERSION_NAME') ?: '3.0.0'
-def appVersionCode = (System.getenv('VERSION_CODE') ?: '3000000').toInteger()
+def appVersionName = System.getenv('VERSION_NAME') ?: '4.0.0'
+def appVersionCode = (System.getenv('VERSION_CODE') ?: '4000000').toInteger()
 
 android {
     namespace "com.tsuryuuu.unduhmedia"

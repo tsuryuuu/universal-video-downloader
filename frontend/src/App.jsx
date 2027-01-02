@@ -8,9 +8,11 @@ import PreviewCard from './components/PreviewCard.jsx';
 import HistoryList from './components/HistoryList.jsx';
 import ServerSettingsModal from './components/ServerSettingsModal.jsx';
 import DownloadedFilesPanel from './components/DownloadedFilesPanel.jsx';
+import DownloadQueuePanel from './components/DownloadQueuePanel.jsx';
 import {
   addDownloadProgressListener,
   addShareListener,
+  cancelActiveDownload,
   checkBackendHealth,
   consumePendingShare,
   downloadSubtitles,
@@ -58,13 +60,100 @@ export default function App() {
   const [serverSettingsOpen, setServerSettingsOpen] = useState(false);
   const [activeView, setActiveView] = useState('download');
   const [filesRefreshToken, setFilesRefreshToken] = useState(0);
+  const [queue, setQueue] = useState([]);
 
   const infoAbortRef = useRef(null);
   const processUrlRef = useRef(null);
+  const queueRef = useRef([]);
+  const queueRunningRef = useRef(false);
+  const activeQueueIdRef = useRef(null);
+  const queueIdRef = useRef(0);
+  const singleBusyRef = useRef(false);
   const localEngine = isLocalEngineActive();
   const nativeApp = isNativeApp();
+  const queueBusy = queue.some(
+    (item) => item.status === 'waiting' || item.status === 'downloading'
+  );
 
   const detectedPlatform = useMemo(() => detectPlatform(url), [url]);
+
+  const updateQueue = useCallback((updater) => {
+    const next =
+      typeof updater === 'function' ? updater(queueRef.current) : updater;
+    queueRef.current = next;
+    setQueue(next);
+  }, []);
+
+  const pumpQueue = () => {
+    if (queueRunningRef.current) return;
+    queueRunningRef.current = true;
+    (async () => {
+      try {
+        for (;;) {
+          if (singleBusyRef.current) break;
+          const next = queueRef.current.find((item) => item.status === 'waiting');
+          if (!next) break;
+          activeQueueIdRef.current = next.id;
+          updateQueue((prev) =>
+            prev.map((item) =>
+              item.id === next.id
+                ? { ...item, status: 'downloading', progress: 0, eta: null, message: null }
+                : item
+            )
+          );
+          try {
+            const result = await triggerStreamDownload(
+              next.url,
+              next.formatId,
+              next.filename
+            );
+            updateQueue((prev) =>
+              prev.map((item) =>
+                item.id === next.id
+                  ? {
+                      ...item,
+                      status: 'success',
+                      progress: 100,
+                      eta: null,
+                      filename: result?.filename || item.filename,
+                      location: result?.location || null,
+                    }
+                  : item
+              )
+            );
+            setFilesRefreshToken((value) => value + 1);
+          } catch (err) {
+            const canceled = err?.code === 'CANCELED';
+            updateQueue((prev) =>
+              prev.map((item) =>
+                item.id === next.id
+                  ? {
+                      ...item,
+                      status: canceled ? 'canceled' : 'error',
+                      progress: null,
+                      eta: null,
+                      message: canceled
+                        ? 'Unduhan dibatalkan.'
+                        : err?.message || 'Gagal mengunduh file media.',
+                    }
+                  : item
+              )
+            );
+          } finally {
+            activeQueueIdRef.current = null;
+          }
+        }
+      } finally {
+        queueRunningRef.current = false;
+        if (
+          !singleBusyRef.current &&
+          queueRef.current.some((item) => item.status === 'waiting')
+        ) {
+          pumpQueue();
+        }
+      }
+    })();
+  };
 
   useEffect(() => {
     if (localEngine) {
@@ -86,12 +175,24 @@ export default function App() {
     let unsubscribe = () => {};
     let cancelled = false;
     addDownloadProgressListener((data) => {
-      if (typeof data?.progress === 'number') {
-        setDownloadProgress({
-          progress: Math.min(100, Math.max(0, data.progress)),
-          eta: typeof data?.eta === 'number' && data.eta >= 0 ? data.eta : null,
+      if (typeof data?.progress !== 'number') return;
+      const percent = Math.min(100, Math.max(0, data.progress));
+      const eta =
+        typeof data?.eta === 'number' && data.eta >= 0 ? data.eta : null;
+      const activeId = activeQueueIdRef.current;
+      if (activeId) {
+        updateQueue((prev) => {
+          const target = prev.find((item) => item.id === activeId);
+          if (!target || (target.progress === percent && target.eta === eta)) {
+            return prev;
+          }
+          return prev.map((item) =>
+            item.id === activeId ? { ...item, progress: percent, eta } : item
+          );
         });
+        return;
       }
+      setDownloadProgress({ progress: percent, eta });
     }).then((remove) => {
       if (cancelled) {
         remove();
@@ -103,7 +204,7 @@ export default function App() {
       cancelled = true;
       unsubscribe();
     };
-  }, []);
+  }, [updateQueue]);
 
   useEffect(() => {
     return () => {
@@ -264,7 +365,8 @@ export default function App() {
   }, [nativeApp, handleSharedUrl]);
 
   const handleDownload = async (fmt) => {
-    if (!mediaInfo?.webpage_url) return;
+    if (!mediaInfo?.webpage_url || singleBusyRef.current) return;
+    singleBusyRef.current = true;
     setDownloadingFormatId(fmt.format_id);
     setDownloadProgress({ progress: 0, eta: null });
     setError(null);
@@ -294,7 +396,87 @@ export default function App() {
     } finally {
       setDownloadingFormatId(null);
       setDownloadProgress(null);
+      singleBusyRef.current = false;
+      pumpQueue();
     }
+  };
+
+  const handleAddToQueue = (fmt) => {
+    if (!mediaInfo?.webpage_url) return;
+    const duplicate = queueRef.current.some(
+      (item) =>
+        item.url === mediaInfo.webpage_url &&
+        item.formatId === fmt.format_id &&
+        (item.status === 'waiting' || item.status === 'downloading')
+    );
+    if (duplicate) {
+      setError({
+        message: 'Format ini sudah ada di antrian.',
+        hint: 'Pilih kualitas lain atau tunggu item tersebut selesai diproses.',
+      });
+      return;
+    }
+
+    const safeTitle =
+      (mediaInfo.title || 'unduhmedia-video')
+        .replace(/[<>:"/\\|?*]+/g, ' ')
+        .trim()
+        .slice(0, 72) || 'unduhmedia-video';
+    const ext = fmt.ext || 'mp4';
+    queueIdRef.current += 1;
+    const item = {
+      id: `queue-${Date.now()}-${queueIdRef.current}`,
+      url: mediaInfo.webpage_url,
+      title: mediaInfo.title || 'Media tanpa judul',
+      quality: fmt.quality || fmt.format_id,
+      formatId: fmt.format_id,
+      ext,
+      filename: `${safeTitle}.${ext}`,
+      status: 'waiting',
+      progress: null,
+      eta: null,
+      message: null,
+    };
+    updateQueue((prev) => [...prev, item]);
+    setError(null);
+    pumpQueue();
+  };
+
+  const handleCancelQueueItem = async (id) => {
+    const item = queueRef.current.find((entry) => entry.id === id);
+    if (!item) return;
+    if (item.status === 'waiting') {
+      updateQueue((prev) => prev.filter((entry) => entry.id !== id));
+      return;
+    }
+    if (item.status === 'downloading') {
+      await cancelActiveDownload();
+    }
+  };
+
+  const handleRetryQueueItem = (id) => {
+    updateQueue((prev) =>
+      prev.map((item) =>
+        item.id === id
+          ? { ...item, status: 'waiting', progress: null, eta: null, message: null }
+          : item
+      )
+    );
+    pumpQueue();
+  };
+
+  const handleRemoveQueueItem = (id) => {
+    updateQueue((prev) =>
+      prev.filter((item) => item.id !== id || item.status === 'downloading')
+    );
+  };
+
+  const handleClearFinishedQueue = () => {
+    updateQueue((prev) =>
+      prev.filter(
+        (item) => item.status === 'waiting' || item.status === 'downloading'
+      )
+    );
   };
 
   const handleDownloadSubtitle = async (language) => {
@@ -449,6 +631,7 @@ export default function App() {
             <PreviewCard
               media={mediaInfo}
               localEngine={localEngine}
+              queueBusy={queueBusy}
               downloadingFormatId={downloadingFormatId}
               downloadProgress={downloadProgress}
               downloadSuccess={downloadSuccess}
@@ -456,7 +639,18 @@ export default function App() {
               subtitleSuccess={subtitleSuccess}
               subtitleError={subtitleError}
               onDownload={handleDownload}
+              onAddToQueue={handleAddToQueue}
               onDownloadSubtitle={handleDownloadSubtitle}
+            />
+          )}
+
+          {queue.length > 0 && (
+            <DownloadQueuePanel
+              items={queue}
+              onCancel={handleCancelQueueItem}
+              onRetry={handleRetryQueueItem}
+              onRemove={handleRemoveQueueItem}
+              onClearFinished={handleClearFinishedQueue}
             />
           )}
 

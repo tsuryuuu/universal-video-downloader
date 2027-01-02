@@ -80,6 +80,9 @@ public class LocalMediaDownloaderPlugin extends Plugin {
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final AtomicBoolean engineReady = new AtomicBoolean(false);
     private final Object engineLock = new Object();
+    private volatile String activeDownloadProcessId;
+    private volatile boolean downloadCanceled = false;
+    private volatile boolean downloadTaskActive = false;
 
     @Override
     public void load() {
@@ -175,7 +178,7 @@ public class LocalMediaDownloaderPlugin extends Plugin {
                 } else {
                     List<File> files = new ArrayList<>();
                     for (File child : children) {
-                        if (child.isFile()) {
+                        if (child.isFile() && !isPartialDownloadName(child.getName())) {
                             files.add(child);
                         }
                     }
@@ -239,6 +242,33 @@ public class LocalMediaDownloaderPlugin extends Plugin {
             String message = e.getMessage();
             call.reject(message == null || message.trim().isEmpty() ? "Gagal membuka file." : message);
         }
+    }
+
+    private static boolean isPartialDownloadName(String name) {
+        String lower = name.toLowerCase();
+        return lower.endsWith(".part") || lower.endsWith(".ytdl") || lower.endsWith(".temp");
+    }
+
+    @PluginMethod
+    public void cancelDownload(PluginCall call) {
+        String processId = activeDownloadProcessId;
+        boolean canceled = false;
+        if (processId != null) {
+            try {
+                canceled = YoutubeDL.getInstance().destroyProcessById(processId);
+            } catch (Exception e) {
+                Log.w(TAG, "Gagal membatalkan proses unduhan aktif.", e);
+            }
+            if (canceled) {
+                downloadCanceled = true;
+            }
+        } else if (downloadTaskActive) {
+            downloadCanceled = true;
+            canceled = true;
+        }
+        JSObject result = new JSObject();
+        result.put("canceled", canceled);
+        call.resolve(result);
     }
 
     private void ensureEngineInitialized() throws Exception {
@@ -319,6 +349,8 @@ public class LocalMediaDownloaderPlugin extends Plugin {
         executor.execute(() -> {
             File outputFile = null;
             DownloadNotificationHelper notifications = new DownloadNotificationHelper(getContext());
+            downloadCanceled = false;
+            downloadTaskActive = true;
             try {
                 ensureEngineInitialized();
                 File downloadDir = DownloadedFileStore.getOrCreateDownloadDir(getContext());
@@ -344,6 +376,7 @@ public class LocalMediaDownloaderPlugin extends Plugin {
                 request.addOption("-o", outputTemplate);
                 request.addOption("--no-playlist");
                 request.addOption("--no-mtime");
+                request.addOption("--continue");
                 applyBypassOptions(request);
 
                 if (isAudio) {
@@ -360,11 +393,17 @@ public class LocalMediaDownloaderPlugin extends Plugin {
 
                 notifications.start();
                 for (int attempt = 0; ; attempt++) {
+                    if (downloadCanceled) {
+                        throw new YoutubeDL.CanceledException();
+                    }
                     String processId = "unduhmedia-" + System.currentTimeMillis() + "-" + attempt;
                     try {
                         executeDownload(request, processId, formatId, notifications);
                         break;
                     } catch (Exception firstError) {
+                        if (downloadCanceled || isCanceledError(firstError)) {
+                            throw firstError;
+                        }
                         if (attempt == 0 && isYoutubeUrl(url) && isHttp403(firstError)) {
                             request.addOption("--extractor-args", "youtube:player_client=android,web_safari");
                             continue;
@@ -403,6 +442,11 @@ public class LocalMediaDownloaderPlugin extends Plugin {
                 result.put("dir", "Download/UnduhMedia");
                 call.resolve(result);
             } catch (Exception e) {
+                if (downloadCanceled || isCanceledError(e)) {
+                    notifications.showCanceled();
+                    call.reject("Unduhan dibatalkan.", "CANCELED");
+                    return;
+                }
                 if (outputFile != null && outputFile.exists()) {
                     MediaScannerConnection.scanFile(
                         getContext().getApplicationContext(),
@@ -414,6 +458,9 @@ public class LocalMediaDownloaderPlugin extends Plugin {
                 String message = classifyError(e);
                 notifications.showError(message);
                 call.reject(message);
+            } finally {
+                downloadTaskActive = false;
+                activeDownloadProcessId = null;
             }
         });
     }
@@ -424,22 +471,38 @@ public class LocalMediaDownloaderPlugin extends Plugin {
         String formatId,
         DownloadNotificationHelper notifications
     ) throws Exception {
-        YoutubeDL.getInstance().execute(request, processId, new kotlin.jvm.functions.Function3<Float, Long, String, kotlin.Unit>() {
-            @Override
-            public kotlin.Unit invoke(Float progress, Long etaInSeconds, String id) {
-                float rawProgress = progress == null ? 0f : progress;
-                int normalizedProgress = Math.max(0, Math.min(100, Math.round(rawProgress)));
-                Long eta = (etaInSeconds != null && etaInSeconds >= 0) ? etaInSeconds : null;
+        activeDownloadProcessId = processId;
+        try {
+            YoutubeDL.getInstance().execute(request, processId, new kotlin.jvm.functions.Function3<Float, Long, String, kotlin.Unit>() {
+                @Override
+                public kotlin.Unit invoke(Float progress, Long etaInSeconds, String id) {
+                    float rawProgress = progress == null ? 0f : progress;
+                    int normalizedProgress = Math.max(0, Math.min(100, Math.round(rawProgress)));
+                    Long eta = (etaInSeconds != null && etaInSeconds >= 0) ? etaInSeconds : null;
 
-                JSObject data = new JSObject();
-                data.put("progress", normalizedProgress);
-                data.put("eta", eta == null ? JSONObject.NULL : eta.doubleValue());
-                data.put("formatId", formatId);
-                notifyListeners("downloadProgress", data);
-                notifications.updateProgress(normalizedProgress, eta);
-                return kotlin.Unit.INSTANCE;
+                    JSObject data = new JSObject();
+                    data.put("progress", normalizedProgress);
+                    data.put("eta", eta == null ? JSONObject.NULL : eta.doubleValue());
+                    data.put("formatId", formatId);
+                    notifyListeners("downloadProgress", data);
+                    notifications.updateProgress(normalizedProgress, eta);
+                    return kotlin.Unit.INSTANCE;
+                }
+            });
+        } finally {
+            if (processId.equals(activeDownloadProcessId)) {
+                activeDownloadProcessId = null;
             }
-        });
+        }
+    }
+
+    private static boolean isCanceledError(Throwable error) {
+        for (Throwable current = error; current != null; current = current.getCause()) {
+            if (current instanceof YoutubeDL.CanceledException) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @PluginMethod

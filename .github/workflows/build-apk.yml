@@ -74,8 +74,8 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          export VERSION_NAME="3.0.${GITHUB_RUN_NUMBER}"
-          export VERSION_CODE="$((3000000 + GITHUB_RUN_NUMBER))"
+          export VERSION_NAME="4.0.${GITHUB_RUN_NUMBER}"
+          export VERSION_CODE="$((4000000 + GITHUB_RUN_NUMBER))"
           ./gradlew assembleRelease --no-daemon
 
       - name: Upload release APK artifact
