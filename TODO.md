@@ -412,14 +412,14 @@ Rencana eksekusi **3 fase berurutan** untuk 5 fitur V3. Kerjakan **1 fase per se
 
 **Deskripsi:** Menambahkan service foreground `dataSync` untuk unduhan lokal, izin manifest yang diperlukan, dan notifikasi ongoing dengan aksi **Batalkan** yang memakai jalur pembatalan yang sama dengan `cancelDownload`.
 **Kriteria penerimaan:**
-- [ ] `DownloadForegroundService` (`android:exported="false"`, `foregroundServiceType="dataSync"`, `START_NOT_STICKY`) dinyalakan saat unduhan lokal dimulai dan dihentikan di semua jalur keluar: sukses, gagal, batal, file tidak ditemukan, dan error inisialisasi engine.
-- [ ] Manifest menambah `FOREGROUND_SERVICE` dan `FOREGROUND_SERVICE_DATA_SYNC`; `startForeground()` tetap dipanggil walau `POST_NOTIFICATIONS` ditolak, dan kegagalan start FGS ditangkap tanpa crash tanpa menggagalkan unduhan.
-- [ ] Notifikasi progres memakai `setOnlyAlertOnce(true)` + throttled, menampilkan persen + ETA + kecepatan + byte bila tersedia, serta aksi **Batalkan** yang memicu error `CANCELED`, notifikasi final "Unduhan dibatalkan", service berhenti, dan file `.part` tetap ada untuk resume.
+- [x] `DownloadForegroundService` (`android:exported="false"`, `foregroundServiceType="dataSync"`, `START_NOT_STICKY`) dinyalakan saat unduhan lokal dimulai dan dihentikan di semua jalur keluar: sukses, gagal, batal, file tidak ditemukan, dan error inisialisasi engine.
+- [x] Manifest menambah `FOREGROUND_SERVICE` dan `FOREGROUND_SERVICE_DATA_SYNC`; `startForeground()` tetap dipanggil walau `POST_NOTIFICATIONS` ditolak, dan kegagalan start FGS ditangkap tanpa crash tanpa menggagalkan unduhan.
+- [x] Notifikasi progres memakai `setOnlyAlertOnce(true)` + throttled, menampilkan persen + ETA + kecepatan + byte bila tersedia, serta aksi **Batalkan** yang memicu error `CANCELED`, notifikasi final "Unduhan dibatalkan", service berhenti, dan file `.part` tetap ada untuk resume.
 
 **Verifikasi:**
-- [ ] `cd frontend && npm run lint && npm run build && npx cap sync android`
-- [ ] CI **Build Android APK** hijau.
-- [ ] Manual perangkat (belum diuji bila tanpa perangkat/emulator): mulai unduhan, tekan Home/kunci layar, pastikan unduhan selesai/notifikasi berlanjut, tekan **Batalkan** di notifikasi, lalu **Coba lagi** melanjutkan file parsial.
+- [x] `cd frontend && npm run lint && npm run build && npx cap sync android`
+- [x] CI **Build Android APK** hijau (run 18).
+- [ ] Manual perangkat (belum diuji — tidak ada perangkat/emulator di environment): mulai unduhan, tekan Home/kunci layar, pastikan unduhan selesai/notifikasi berlanjut, tekan **Batalkan** di notifikasi, lalu **Coba lagi** melanjutkan file parsial.
 
 **Dependensi:** Checkpoint Fase 4.
 **File:** `DownloadForegroundService.java` (baru), `LocalMediaDownloaderPlugin.java`, `DownloadNotificationHelper.java`, `AndroidManifest.xml`.
@@ -428,13 +428,13 @@ Rencana eksekusi **3 fase berurutan** untuk 5 fitur V3. Kerjakan **1 fase per se
 
 **Deskripsi:** Menambahkan `speedBytesPerSec`, `downloadedBytes`, dan `totalBytes` (nullable) pada event `downloadProgress` dari pengukuran nyata (delta ukuran file unduhan terhadap waktu + persen), dengan throttle event WebView; menampilkan kecepatan dan byte di `PreviewCard` + `DownloadQueuePanel`.
 **Kriteria penerimaan:**
-- [ ] Event `downloadProgress` tetap mengirim `progress`, `eta`, `formatId`, dan menambah `speedBytesPerSec`, `downloadedBytes`, `totalBytes` bernilai nyata atau `null` (tanpa pembagian nol/NaN) dengan throttle.
-- [ ] `utils/platform.js` menyediakan `formatSpeed` dan `formatBytes` tanpa mengubah perilaku `formatFileSize`/`formatEta`.
-- [ ] `PreviewCard` dan `DownloadQueuePanel` menampilkan kecepatan dan `terunduh / total` saat tersedia, aman saat `null`, rapi di 375px, mempertahankan progressbar ARIA, ETA, tombol ≥44px, dan dark mode.
+- [x] Event `downloadProgress` tetap mengirim `progress`, `eta`, `formatId`, dan menambah `speedBytesPerSec`, `downloadedBytes`, `totalBytes` bernilai nyata atau `null` (tanpa pembagian nol/NaN) dengan throttle.
+- [x] `utils/platform.js` menyediakan `formatSpeed` dan `formatBytes` tanpa mengubah perilaku `formatFileSize`/`formatEta`.
+- [x] `PreviewCard` dan `DownloadQueuePanel` menampilkan kecepatan dan `terunduh / total` saat tersedia, aman saat `null`, rapi di 375px, mempertahankan progressbar ARIA, ETA, tombol ≥44px, dan dark mode.
 
 **Verifikasi:**
-- [ ] `cd frontend && npm run lint && npm run build && npx cap sync android`
-- [ ] Manual perangkat/UI (bila tersedia): amati kecepatan dan byte pada unduhan tunggal serta item antrian; fallback tampil rapi saat data belum tersedia.
+- [x] `cd frontend && npm run lint && npm run build && npx cap sync android`
+- [ ] Manual perangkat/UI (belum diuji — tidak ada perangkat/emulator di environment): amati kecepatan dan byte pada unduhan tunggal serta item antrian; fallback tampil rapi saat data belum tersedia.
 
 **Dependensi:** Task 5.1.
 **File:** `LocalMediaDownloaderPlugin.java`, `frontend/src/services/api.js`, `frontend/src/App.jsx`, `frontend/src/components/PreviewCard.jsx`, `frontend/src/components/DownloadQueuePanel.jsx`, `frontend/src/utils/platform.js`.
@@ -444,13 +444,13 @@ Rencana eksekusi **3 fase berurutan** untuk 5 fitur V3. Kerjakan **1 fase per se
 **Deskripsi:** Memperbarui `README.md`/`TODO.md` untuk unduhan latar belakang, notifikasi persisten + tombol Batal, serta batasan waktu foreground service `dataSync` Android 15; memverifikasi lint/build/sync dan CI.
 **Kriteria penerimaan:**
 - [x] `README.md` menjelaskan unduhan latar belakang/notifikasi persisten + tombol Batal dan batasan (termasuk batas waktu foreground service `dataSync` Android 15); `TODO.md` memuat Fase 5.
-- [ ] `cd frontend && npm run lint && npm run build && npx cap sync android` lulus.
-- [ ] CI hijau dan metadata artifact `4.0.<run_number>` / `4000000+run_number` terverifikasi via langkah **Verify release APK metadata** (tanpa mengunduh artifact penuh).
-- [ ] Commit fase 5 didorong ke `main`; tidak ada secret/keystore di repo.
+- [x] `cd frontend && npm run lint && npm run build && npx cap sync android` lulus.
+- [x] CI hijau dan metadata artifact `4.0.18` / `4000018` terverifikasi via langkah **Verify release APK metadata** (run 18, tanpa mengunduh artifact penuh).
+- [x] Commit fase 5 didorong ke `main`; tidak ada secret/keystore di repo.
 
 **Verifikasi:**
-- [ ] `cd frontend && npm run lint && npm run build && npx cap sync android`
-- [ ] Pantau workflow **Build Android APK** sampai hijau; verifikasi metadata dari log step verifikasi.
+- [x] `cd frontend && npm run lint && npm run build && npx cap sync android`
+- [x] Pantau workflow **Build Android APK** sampai hijau; verifikasi metadata dari log step verifikasi (`versionCode='4000018'`, `versionName='4.0.18'`).
 
 **Dependensi:** Task 5.1, Task 5.2.
 **File:** `README.md`, `TODO.md`.
